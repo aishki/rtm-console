@@ -129,6 +129,43 @@ describe("CGSAuth sign-in settings", () => {
     expect(paths({ ...prod, MONGODB_URI_CGSAUTH: "mongodb+srv://u:p@h/db?retryWrites=true&w=majority" })).toEqual([]);
   });
 
+  it.each([
+    ["ssl=false", "mongodb+srv://u:p@h/db?ssl=false"],
+    ["tlsAllowInvalidCertificates", "mongodb+srv://u:p@h/db?tlsAllowInvalidCertificates=true"],
+    ["tlsAllowInvalidHostnames", "mongodb+srv://u:p@h/db?tlsAllowInvalidHostnames=true"],
+  ])("refuses %s in production", (_name, uri) => {
+    expect(paths({ APP_ENV: "production", PERSISTENCE_MODE: "postgres", DATABASE_URL: "postgres://u:p@h/db", MONGODB_URI_CGSAUTH: uri })).toEqual(["MONGODB_URI_CGSAUTH"]);
+  });
+
+  const PROD = { APP_ENV: "production", PERSISTENCE_MODE: "postgres", DATABASE_URL: "postgres://u:p@h/db" };
+  it.each([
+    "mongodb+srv://u:p@h/db?tls=0",
+    "mongodb+srv://u:p@h/db?ssl=no",
+    "mongodb+srv://u:p@h/db?retryWrites=true;tls=false",
+    "mongodb+srv://u:p@h/db?TLS=False",
+    "mongodb+srv://u:p@h/db?tlsInsecure=1",
+    "mongodb+srv://u:p@h/db?tlsDisableOCSPEndpointCheck=true",
+    "mongodb://u:p@h1,h2/db",
+    "mongodb://u:p@h1,h2/db?retryWrites=true",
+  ])("refuses the TLS settings in %s in production, and allows them in development", uri => {
+    expect(paths({ ...PROD, MONGODB_URI_CGSAUTH: uri })).toEqual(["MONGODB_URI_CGSAUTH"]);
+    expect(paths({ ...BASE, MONGODB_URI_CGSAUTH: uri })).toEqual([]);
+  });
+
+  it.each(["mongodb://u:p@h1,h2/db?ssl=true", "mongodb://u:p@h1,h2/db?tls=yes", "mongodb+srv://u:p@h/db"])("accepts %s in production", uri => {
+    expect(paths({ ...PROD, MONGODB_URI_CGSAUTH: uri })).toEqual([]);
+  });
+
+  it("refuses a too-short CGSAuth URI", () => {
+    expect(problems({ ...BASE, MONGODB_URI_CGSAUTH: "mongodb://h/d" })).toEqual(["MONGODB_URI_CGSAUTH must be at least 20 characters"]);
+  });
+
+  it("requires the CGSAuth URI to name the database", () => {
+    expect(problems({ ...BASE, MONGODB_URI_CGSAUTH: "mongodb+srv://user:secret@cluster.example.net" })).toEqual(["MONGODB_URI_CGSAUTH must name the database, e.g. …/cgsauth"]);
+    expect(paths({ ...BASE, MONGODB_URI_CGSAUTH: "mongodb+srv://user:secret@cluster.example.net/?retryWrites=true" })).toEqual(["MONGODB_URI_CGSAUTH"]);
+    expect(paths({ ...BASE, MONGODB_URI_CGSAUTH: "mongodb+srv://user:secret@cluster.example.net/cgsauth?retryWrites=true" })).toEqual([]);
+  });
+
   it("reads the admin and senior lists, and keeps only well-formed Domain IDs", () => {
     expect(paths({ ...BASE, RTM_ADMIN_IDS: "AG12345, ag54321", RTM_SENIOR_IDS: "AG11111" })).toEqual([]);
     expect(idList("AG12345, ag54321,bad")).toEqual(new Set(["AG12345", "AG54321"]));

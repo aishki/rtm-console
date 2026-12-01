@@ -1,3 +1,4 @@
+import { normalizeDomainId } from "./domainId";
 import type { Associate, CgsAuth, Credential, LoginEvent, Throttle } from "./cgsauth";
 
 export interface FakeSeed {
@@ -13,39 +14,49 @@ export type FakeCgsAuth = CgsAuth & {
   down: boolean;
 };
 
-/** An in-memory CGSAuth for tests. Mirrors the real one's lockout and audit behaviour. */
+/** An in-memory CGSAuth for tests. Mirrors the real one's Domain ID checks, lockout and audit behaviour. */
 export function fakeCgsAuth(seed: FakeSeed = {}): FakeCgsAuth {
   const associates = new Map((seed.associates ?? []).map(a => [a.domainId, a]));
   const credentials = new Map(Object.entries(seed.credentials ?? {}));
   const throttles = new Map(Object.entries(seed.throttles ?? {}).map(([k, v]) => [k, { ...v }]));
   const events: LoginEvent[] = [];
   const check = () => { if (fake.down) throw new Error("CGSAuth is down"); };
+  const need = (raw: string) => {
+    const id = normalizeDomainId(raw);
+    if (!id) throw new Error("invalid Domain ID");
+    return id;
+  };
 
   const fake: FakeCgsAuth = {
     events,
     throttles,
     down: false,
-    async associate(id) { check(); return associates.get(id) ?? null; },
-    async credential(id) { check(); return credentials.get(id) ?? null; },
-    async throttle(id) { check(); const t = throttles.get(id); return t ? { ...t } : null; },
-    async addFailure(id) {
+    async associate(raw) { check(); const id = normalizeDomainId(raw); return id ? associates.get(id) ?? null : null; },
+    async credential(raw) { check(); const id = normalizeDomainId(raw); return id ? credentials.get(id) ?? null : null; },
+    async throttle(raw) {
       check();
+      const id = normalizeDomainId(raw);
+      const t = id ? throttles.get(id) : undefined;
+      return t ? { ...t } : null;
+    },
+    async addFailure(raw) {
+      check();
+      const id = need(raw);
       const t = throttles.get(id) ?? { passwordFailures: 0, lockedUntil: null };
       t.passwordFailures += 1;
       throttles.set(id, t);
       return t.passwordFailures;
     },
-    async lock(id, until) {
+    async lock(raw, until) {
       check();
-      const t = throttles.get(id);
-      if (t) { t.lockedUntil = until; t.passwordFailures = 0; }
+      throttles.set(need(raw), { lockedUntil: until, passwordFailures: 0 });
     },
-    async clearFailures(id) {
+    async clearFailures(raw) {
       check();
-      const t = throttles.get(id);
+      const t = throttles.get(need(raw));
       if (t) { t.passwordFailures = 0; t.lockedUntil = null; }
     },
-    async audit(e) { check(); events.push({ ...e }); },
+    async audit(e) { check(); events.push({ ...e, domainId: need(e.domainId) }); },
   };
   return fake;
 }

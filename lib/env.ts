@@ -127,8 +127,33 @@ function checkTls(v: { APP_ENV: AppEnv; DB_SSLMODE: string; DB_CA_CERT?: string 
   if (v.DB_CA_CERT && !existsSync(v.DB_CA_CERT)) add({ path: "DB_CA_CERT", message: "names a file that does not exist" });
 }
 
-/** Query options that switch off TLS or its certificate checks in a MongoDB connection string. */
-const MONGO_TLS_OFF = /[?&](tls|ssl)=false(&|$)|[?&](tlsInsecure|tlsAllowInvalidCertificates|tlsAllowInvalidHostnames)=/i;
+const MONGO_FALSY = ["false", "f", "0", "n", "no"];
+const MONGO_TRUTHY = ["true", "t", "1", "y", "yes"];
+const MONGO_TLS_RELAXERS = ["tlsinsecure", "tlsallowinvalidcertificates", "tlsallowinvalidhostnames", "tlsdisableocspendpointcheck", "tlsdisablecertificaterevocationcheck"];
+
+/**
+ * What is wrong with a MongoDB URI's TLS settings, or null. Parses the options the way the driver
+ * does (`&` or `;` between options, names in any case, yes/no/1/0 as well as true/false), and denies
+ * by default: a plain mongodb:// URI must turn TLS on; mongodb+srv:// has it on unless switched off.
+ */
+export function mongoTlsProblem(uri: string): string | null {
+  const q = uri.indexOf("?");
+  const opts = new Map<string, string>();
+  if (q >= 0) for (const part of uri.slice(q + 1).split(/[&;]/)) {
+    if (!part) continue;
+    const eq = part.indexOf("=");
+    const dec = (x: string) => { try { return decodeURIComponent(x); } catch { return x; } };
+    opts.set(dec(eq < 0 ? part : part.slice(0, eq)).toLowerCase(), eq < 0 ? "" : dec(part.slice(eq + 1)).toLowerCase());
+  }
+  const tls = [opts.get("tls"), opts.get("ssl")];
+  if (tls.some(x => x !== undefined && MONGO_FALSY.includes(x))) return "must not turn off TLS checks outside development or test";
+  if (MONGO_TLS_RELAXERS.some(k => { const x = opts.get(k); return x !== undefined && MONGO_TRUTHY.includes(x); })) return "must not turn off TLS checks outside development or test";
+  if (!/^mongodb\+srv:/i.test(uri) && !tls.some(x => x !== undefined && MONGO_TRUTHY.includes(x))) return "must turn on TLS (tls=true) outside development or test";
+  return null;
+}
+
+/** The database a MongoDB connection string names (its path), or null when it names none. */
+export const mongoDbName = (uri: string): string | null => /^mongodb(?:\+srv)?:\/\/[^/?]+\/([^/?]+)/.exec(uri)?.[1] ?? null;
 
 const all = (keys: readonly string[], v: Raw) => keys.every(k => v[k] !== undefined);
 const none = (keys: readonly string[], v: Raw) => keys.every(k => v[k] === undefined);
@@ -142,8 +167,13 @@ const serverSchema = z.object(fields).superRefine((v, ctx) => {
   }
   checkDatabase(raw, v.PERSISTENCE_MODE === "postgres", add);
   checkTls(v, add);
-  if (v.MONGODB_URI_CGSAUTH && MONGO_TLS_OFF.test(v.MONGODB_URI_CGSAUTH) && !SAFE_ENVS.includes(v.APP_ENV)) {
-    add({ path: "MONGODB_URI_CGSAUTH", message: "must not turn off TLS checks outside development or test" });
+  if (v.MONGODB_URI_CGSAUTH && !SAFE_ENVS.includes(v.APP_ENV)) {
+    const problem = mongoTlsProblem(v.MONGODB_URI_CGSAUTH);
+    if (problem) add({ path: "MONGODB_URI_CGSAUTH", message: problem });
+  }
+
+  if (v.MONGODB_URI_CGSAUTH && !mongoDbName(v.MONGODB_URI_CGSAUTH)) {
+    add({ path: "MONGODB_URI_CGSAUTH", message: "must name the database, e.g. …/cgsauth" });
   }
 
   const oauth = ["GENCLOUD_CLIENT_ID", "GENCLOUD_CLIENT_SECRET"];
