@@ -41,7 +41,7 @@ const DUPLICATE_KEY = 11000;
 /** Failures that lock the account (shared with cgsone). */
 const MAX_FAILURES = 10;
 /** Stands in for a lock time that cannot be read: treated as locked. */
-const FAR_FUTURE = new Date(8.64e15);
+const FAR_FUTURE = new Date("9999-12-31T00:00:00Z");
 
 const asDate = (v: unknown): Date | null => {
   const d = v instanceof Date ? v : typeof v === "number" || typeof v === "string" ? new Date(v) : null;

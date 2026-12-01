@@ -173,7 +173,7 @@ const serverSchema = z.object(fields).superRefine((v, ctx) => {
   }
 
   if (v.MONGODB_URI_CGSAUTH && !mongoDbName(v.MONGODB_URI_CGSAUTH)) {
-    add({ path: "MONGODB_URI_CGSAUTH", message: "must name the database, e.g. …/cgsauth" });
+    add({ path: "MONGODB_URI_CGSAUTH", message: "must name the database, e.g. .../cgsauth" });
   }
 
   const oauth = ["GENCLOUD_CLIENT_ID", "GENCLOUD_CLIENT_SECRET"];

@@ -161,7 +161,7 @@ describe("CGSAuth sign-in settings", () => {
   });
 
   it("requires the CGSAuth URI to name the database", () => {
-    expect(problems({ ...BASE, MONGODB_URI_CGSAUTH: "mongodb+srv://user:secret@cluster.example.net" })).toEqual(["MONGODB_URI_CGSAUTH must name the database, e.g. …/cgsauth"]);
+    expect(problems({ ...BASE, MONGODB_URI_CGSAUTH: "mongodb+srv://user:secret@cluster.example.net" })).toEqual(["MONGODB_URI_CGSAUTH must name the database, e.g. .../cgsauth"]);
     expect(paths({ ...BASE, MONGODB_URI_CGSAUTH: "mongodb+srv://user:secret@cluster.example.net/?retryWrites=true" })).toEqual(["MONGODB_URI_CGSAUTH"]);
     expect(paths({ ...BASE, MONGODB_URI_CGSAUTH: "mongodb+srv://user:secret@cluster.example.net/cgsauth?retryWrites=true" })).toEqual([]);
   });
