@@ -9,6 +9,7 @@ import type { Runtime } from "./runtime";
 import { queueMapRev, saveQueueMap } from "./queueMapStore";
 import { memoryStore } from "@/lib/store/memory";
 import { type Since, initIdentity, initMsg, newSent, tickMsg } from "./snapshot";
+import { emptyData, mergeMsg } from "@/lib/client/merge";
 import { canViewAs } from "./session";
 
 const ORG: Team[] = [
@@ -140,6 +141,17 @@ describe("tickMsg queues", () => {
     expect(m.queues).toBeUndefined();
     expect(m.queuesChanged).toEqual({ Bravo: counts(9) });
     expect(next().queuesChanged).toBeUndefined();
+  });
+
+  it("resends all queues when a queue disappears", () => {
+    const { next, engine } = conn(ADMIN);
+    const { Bravo: _gone, ...rest } = engine.S.queues!;
+    engine.S.queues = rest;
+    const m = next();
+    expect(Object.keys(m.queues!)).toEqual(["Alpha", "Charlie"]);
+    const merged = mergeMsg({ ...emptyData(), queues: { Alpha: rest.Alpha, Bravo: _gone, Charlie: rest.Charlie } }, JSON.parse(JSON.stringify(m)));
+    expect(Object.keys(merged.queues)).toEqual(["Alpha", "Charlie"]);
+    expect(next().queues).toBeUndefined();
   });
 
   it("resends all queues after a roster reload", () => {

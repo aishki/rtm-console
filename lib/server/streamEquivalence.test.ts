@@ -41,6 +41,8 @@ function playAndCompare(midway?: (rt: Runtime) => void) {
   const deltas = { ledger: 0, agentsChanged: 0, incidents: 0 };
   for (let i = 1; i <= 600; i++) {
     if (i === 300) midway?.(rt);
+    // A queue leaves the feed's set (no roster change): consoles must drop it too.
+    if (i === 200) { const [gone, ...rest] = Object.keys(S.queues ?? {}); expect(gone).toBeDefined(); S.queues = Object.fromEntries(rest.map(q => [q, S.queues![q]])); }
     // Leaders ack as they go, the oldest call-out still open first: an old instance changes, and every console that has it must follow.
     if (i % 60 === 0) { const old = S.ledger.findLast(r => r.status === "open"); if (old) rt.engine.ack(old.n); }
     last = second();

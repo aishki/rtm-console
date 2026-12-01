@@ -1,4 +1,4 @@
-import type { Agent, AgentView, InitMsg, TickMsg, View } from "@/lib/types";
+import type { Agent, AgentView, InitMsg, QueueCounts, TickMsg, View } from "@/lib/types";
 import { toView } from "@/lib/agentTimes";
 import { PERMS, inScope, leadersOf, peopleDirectory, scopeAgents, scopeIncidents, scopeLedger, scopeTeams, unsupervised, viewerName } from "@/lib/engine/scope";
 import { queueMapRev, loadQueueMap } from "./queueMapStore";
@@ -26,7 +26,7 @@ export const newSent = (): Sent => ({ agents: new Map() });
 interface Wire { view: AgentView; key: string }
 /** Each agent's wire form, worked out once per publish and shared by every subscriber. */
 const wireCache = new WeakMap<Batch, Map<Agent, Wire>>();
-const jsonCache = new WeakMap<Batch, { rules: string; queueJson?: Map<string, string> }>();
+const jsonCache = new WeakMap<Batch, { rules: string; queueJson?: Map<string, { text: string; counts: QueueCounts }> }>();
 
 function wireOf(cache: Map<Agent, Wire>, a: Agent, t: number): Wire {
   let w = cache.get(a);
@@ -98,16 +98,18 @@ export function tickMsg(rt: Runtime, view: View, since: Since | null, batch: Bat
   if (PERMS[view.role].tabs.includes("console")) {
     if (!sent) queues = S.queues ?? {};
     else {
-      const queueJson = (json.queueJson ??= new Map(Object.entries(S.queues ?? {}).map(([q, c]) => [q, JSON.stringify(c)])));
-      if (reload || !sent.queueKeys) {
-        sent.queueKeys = new Map(queueJson);
+      const queueJson = (json.queueJson ??= new Map(Object.entries(S.queues ?? {}).map(([q, counts]) => [q, { text: JSON.stringify(counts), counts }])));
+      // A queue that left S.queues (the feed replaces the whole set) cannot be signalled by a delta: send everything again.
+      const gone = !!sent.queueKeys && [...sent.queueKeys.keys()].some(q => !queueJson.has(q));
+      if (reload || !sent.queueKeys || gone) {
+        sent.queueKeys = new Map([...queueJson].map(([q, e]) => [q, e.text]));
         queues = S.queues ?? {};
       } else {
         const keys = sent.queueKeys;
-        for (const [q, text] of queueJson) {
+        for (const [q, { text, counts }] of queueJson) {
           if (keys.get(q) === text) continue;
           keys.set(q, text);
-          (queuesChanged ??= {})[q] = S.queues![q];
+          (queuesChanged ??= {})[q] = counts;
         }
       }
     }
