@@ -17,7 +17,8 @@
     "db:status": "kysely migrate:list --no-outdated-check",
     "db:rollback": "tsx tools/db/local-only.ts && kysely migrate:down --no-outdated-check",
     "db:types": "tsx tools/db/types.ts",
-    "db:role-passwords": "node tools/db/role-passwords.mjs"
+    "db:role-passwords": "node tools/db/role-passwords.mjs",
+    "bench:stream": "tsx tools/bench/stream-fanout.ts"
   },
   "dependencies": {
     "bcryptjs": "3.0.3",
