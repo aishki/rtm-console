@@ -58,7 +58,7 @@ describe.skipIf(!url)("PostgreSQL: migrations and the store", () => {
   it("migrates an empty database, and a second run does nothing", async () => {
     const first = await migrator().migrateToLatest();
     expect(first.error).toBeUndefined();
-    expect(first.results?.map(r => r.status)).toEqual(["Success", "Success", "Success", "Success", "Success", "Success", "Success"]);
+    expect(first.results?.map(r => r.status)).toEqual(["Success", "Success", "Success", "Success", "Success", "Success", "Success", "Success"]);
     const second = await migrator().migrateToLatest();
     expect(second.error).toBeUndefined();
     expect(second.results).toEqual([]);

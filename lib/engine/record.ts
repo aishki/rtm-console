@@ -3,8 +3,8 @@ import type { Incident, Instance, InvAction, Place, RuleId, View } from "@/lib/t
 // What the engine tells whoever keeps its records (the store, for a Genesys floor). The engine
 // calls these as things happen and never waits on them; a floor without a recorder keeps nothing.
 
-/** How a call-out was acknowledged: in the console, from a desktop alert, or by Acknowledge all. */
-export type AckVia = "console" | "push" | "ack_all";
+/** Where an acknowledgement came from: the console, a desktop alert's button, Ack all, or the agent's desktop app (/api/desktop). */
+export type AckVia = "console" | "push" | "ack_all" | "desktop";
 
 export interface Recorder {
   /**

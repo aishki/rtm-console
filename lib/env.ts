@@ -74,6 +74,11 @@ const fields = {
   CGS_AUTH_API_KEY: secret(16).optional(),
   CGS_AUTH_BASE_URL: text().regex(/^https:\/\//, "must start with https://").default("https://teamcgs.io"),
 
+  /** The agent desktop app's key for /api/desktop: it reads the agent's open nudges and acknowledges them. Unset = the API is off. */
+  RTM_DESKTOP_KEY: secret(24).optional(),
+  /** The desktop app's test key: the same API, answered from a test list that never touches the floor, the ledger or the database. */
+  RTM_DESKTOP_TEST_KEY: secret(24).optional(),
+
   VAPID_PUBLIC_KEY: text().optional(),
   VAPID_PRIVATE_KEY: secret(8).optional(),
   VAPID_SUBJECT: text().regex(/^(mailto:|https:\/\/)/, "must start with mailto: or https://").optional(),
@@ -128,6 +133,8 @@ const serverSchema = z.object(fields).superRefine((v, ctx) => {
 
   const vapid = ["VAPID_PUBLIC_KEY", "VAPID_PRIVATE_KEY", "VAPID_SUBJECT"];
   if (!all(vapid, raw) && !none(vapid, raw)) for (const k of vapid) if (raw[k] === undefined) add({ path: k, message: "is missing: desktop alerts need all three VAPID settings, or none" });
+
+  if (v.RTM_DESKTOP_KEY !== undefined && v.RTM_DESKTOP_KEY === v.RTM_DESKTOP_TEST_KEY) add({ path: "RTM_DESKTOP_TEST_KEY", message: "is the same as RTM_DESKTOP_KEY: the test key must differ, or its calls would reach the real floor" });
 
   // Explicit AWS keys are for local work only. On EC2 the instance profile is used and none are set.
   const hasKey = v.AWS_ACCESS_KEY_ID !== undefined, hasSecret = v.AWS_SECRET_ACCESS_KEY !== undefined;
