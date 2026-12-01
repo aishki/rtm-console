@@ -14,13 +14,10 @@
  */
 import "./env";
 import { performance } from "node:perf_hooks";
-import { createEngine } from "@/lib/engine/engine";
-import { defaultRules } from "@/lib/engine/rules";
-import { peopleFor } from "@/lib/engine/scope";
-import { SimFeed, simulateReplies } from "@/lib/feed/SimFeed";
-import type { Batch, Runtime } from "@/lib/server/runtime";
+import type { Batch } from "@/lib/server/runtime";
 import { type Sent, type Since, newSent, sinceNow, tickMsg } from "@/lib/server/snapshot";
-import type { Role, Team, View } from "@/lib/types";
+import { simFloor, viewsOf } from "@/lib/server/streamHarness";
+import type { Role, View } from "@/lib/types";
 
 const arg = (name: string, fallback: number): number => {
   const i = process.argv.indexOf(`--${name}`);
@@ -28,68 +25,14 @@ const arg = (name: string, fallback: number): number => {
   return Number.isFinite(v) && v > 0 ? v : fallback;
 };
 const AGENTS = arg("agents", 1000), HOURS = arg("hours", 4), ROUNDS = arg("rounds", 60);
-const TEAM_SIZE = 16, TEAMS_PER_MGR = 4;
 
-/** A repeatable random source, so runs compare like with like. */
-function mulberry32(seed: number): () => number {
-  return () => {
-    seed |= 0; seed = (seed + 0x6d2b79f5) | 0;
-    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
-const rnd = mulberry32(42);
+// ── The floor, with part of a shift played so the ledger is a realistic size ──────────────────────
+const { rt, second, warmMs } = simFloor({ agents: AGENTS, seconds: HOURS * 3600, seed: 42 });
+const S = rt.engine.S;
+const teams = S.org.length;
 
-// ── The floor ────────────────────────────────────────────────────────────────────────────────────
-const teams = Math.ceil(AGENTS / TEAM_SIZE);
-const org: Team[] = Array.from({ length: teams }, (_, i) => ({
-  team: `Team ${String(i + 1).padStart(3, "0")}`,
-  tl: `Lead ${String(i + 1).padStart(3, "0")}`,
-  mgr: `Manager ${String(Math.floor(i / TEAMS_PER_MGR) + 1).padStart(3, "0")}`,
-  lob: `LOB ${(i % 6) + 1}`,
-}));
-const seats = Array.from({ length: AGENTS }, (_, i) => ({ name: `Agent ${String(i + 1).padStart(4, "0")}`, team: org[Math.floor(i / TEAM_SIZE)].team }));
-
-let batch: Batch = { toasts: [], nudges: [] };
-const engine = createEngine({ toast: e => batch.toasts.push(e), nudge: e => batch.nudges.push(e) }, { rules: defaultRules(), deriveAdh: true });
-const feed = new SimFeed({ thr: engine.thr, strikes: (uid, id) => engine.S.agents.find(a => a.uid === uid)?.strikes[id] ?? 0 }, rnd, { org, seats, real: false });
-engine.reset({ t: 8 * 3600 });
-feed.subscribe(engine.ingest);
-const S = engine.S;
-
-/** One engine second, as the runtime's step() does it; returns that second's batch. */
-function second(): Batch {
-  batch = { toasts: [], nudges: [] };
-  feed.tick?.(S.t + 1);
-  engine.tick();
-  simulateReplies(S, engine.comment, rnd);
-  return batch;
-}
-
-// ── Play part of a shift so the ledger is a realistic size (leaders ack most call-outs, as warm() does) ──
-const warmStart = performance.now();
-S.quiet = true;
-for (let i = 0; i < HOURS * 3600; i++) {
-  const seen = S.seq;
-  second();
-  for (const r of S.ledger) {
-    if (r.n <= seen) break;
-    if (rnd() < 0.6) { r.status = "acked"; r.ackT = r.t + 8 + Math.floor(rnd() * 70); }
-  }
-}
-S.quiet = false;
-engine.rearm();
-const warmMs = performance.now() - warmStart;
-
-// ── Viewers: everyone who could hold a stream ──────────────────────────────────────────────────────
-const rt = { kind: "live", engine, feed, pendingNudge: () => null } as unknown as Runtime;
-const views: View[] = [
-  ...S.agents.map(a => ({ role: "agent" as Role, who: a.uid })),
-  ...peopleFor(S, "tl").map(p => ({ role: "tl" as Role, who: p.key })),
-  ...peopleFor(S, "mgr").map(p => ({ role: "mgr" as Role, who: p.key })),
-  { role: "admin", who: null }, { role: "admin", who: null },
-];
+// ── Viewers: everyone who could hold a stream (two Admins, no Senior Leader) ───────────────────────
+const views: View[] = [...viewsOf(S).filter(v => v.role !== "senior"), { role: "admin", who: null }];
 interface Conn { view: View; sent: Sent; since: Since }
 
 /** One stream's work for one tick: build the scoped message and encode it, as the route does before sending. */
