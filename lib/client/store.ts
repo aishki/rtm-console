@@ -45,6 +45,11 @@ let toastSeq = 0;
 let shownNudge = -1;
 /** Alerts are brought in line with the dev switch on the first snapshot after the page loads; a reconnect skips it. */
 let alertsSynced = false;
+/** A sync is under way: another snapshot arriving meanwhile does not start a second. */
+let alertsSyncing = false;
+
+/** Test only: forget that this page has synced alerts. */
+export function resetAlertSyncForTests(): void { alertsSynced = false; alertsSyncing = false; }
 
 /** Run once the tab is on screen: now, or when the person comes back to it. */
 function whenSeen(fn: () => void): void {
@@ -82,10 +87,14 @@ function apply(msg: StreamMsg) {
   if (devOn("toasts")) for (const t of msg.toasts) toast(t.kind, t.title, t.body);
   // The first snapshot on a page brings this browser's push subscription in line with the switch: one left over from a
   // build without the dev bar (where alerts are always on) would otherwise keep pushing after the switch is off.
-  // Sign-in and sign-out load the page afresh, so a new person always gets this; reconnects skip it.
-  if (init && !alertsSynced) {
-    alertsSynced = true;
-    void (devOn("desktop") ? syncAlerts() : pauseAlerts()).catch(() => {});
+  // Sign-in and sign-out load the page afresh, so a new person always gets this; reconnects skip it once it worked.
+  // A failed sync (offline, service worker not ready) is tried again on the next snapshot.
+  if (init && !alertsSynced && !alertsSyncing) {
+    alertsSyncing = true;
+    void (devOn("desktop") ? syncAlerts() : pauseAlerts())
+      .then(() => { alertsSynced = true; })
+      .catch(() => {})
+      .finally(() => { alertsSyncing = false; });
   }
   const role = useConsole.getState().view?.role;
   if (role && !init && devOn("desktop")) alertWhileHidden(alertsFor(role, msg.nudges, msg.toasts));

@@ -1,6 +1,6 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { syncAlerts } from "./alerts";
-import { connect, denied, disconnect, useConsole } from "./store";
+import { connect, denied, resetAlertSyncForTests, disconnect, useConsole } from "./store";
 
 vi.mock("./alerts", () => ({
   syncAlerts: vi.fn(async () => {}),
@@ -45,7 +45,7 @@ describe("denied", () => {
 });
 
 describe("alerts on connect", () => {
-  it("syncs alerts on the first snapshot only", async () => {
+  async function open() {
     const opened: FakeEventSource[] = [];
     class FakeEventSource {
       static CLOSED = 2;
@@ -59,8 +59,36 @@ describe("alerts on connect", () => {
     vi.stubGlobal("fetch", vi.fn(async () => Response.json({})));
     await connect();
     const init = { type: "init", t: 0, mode: "live", nudges: [], toasts: [], view: { role: "Admin" }, people: null, me: null, feed: "gencloud", realNames: false, genesysOrg: null, canSwitchFeed: false, cueAgent: null, canCue: false };
-    opened[0].onmessage!({ data: JSON.stringify(init) });
-    opened[0].onmessage!({ data: JSON.stringify(init) });
+    return () => opened[0].onmessage!({ data: JSON.stringify(init) });
+  }
+
+  beforeEach(() => {
+    resetAlertSyncForTests();
+    vi.mocked(syncAlerts).mockReset().mockResolvedValue(undefined);
+  });
+
+  it("syncs alerts on the first snapshot only", async () => {
+    const send = await open();
+    send();
+    send();
+    expect(syncAlerts).toHaveBeenCalledTimes(1);
+  });
+
+  it("syncs again on the next snapshot when the first sync failed", async () => {
+    vi.mocked(syncAlerts).mockRejectedValueOnce(new Error("service worker not ready"));
+    const send = await open();
+    send();
+    await vi.waitFor(() => expect(syncAlerts).toHaveBeenCalledTimes(1));
+    await new Promise(r => setTimeout(r, 0));
+    send();
+    expect(syncAlerts).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not sync again after a sync that worked", async () => {
+    const send = await open();
+    send();
+    await new Promise(r => setTimeout(r, 0));
+    send();
     expect(syncAlerts).toHaveBeenCalledTimes(1);
   });
 });
