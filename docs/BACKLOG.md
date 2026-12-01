@@ -19,6 +19,7 @@ Related: [README](../README.md) (code layout, API reference, backend task list) 
 | # | Item | Notes | Where in the code |
 | --- | --- | --- | --- |
 | 1 | **Gencloud feed adapter** | No longer a stub: the live adapter is merged (PR #7), with real state mapping and service level (PR #16) and paced startup requests (PR #17). Still missing the parts that need conversation and adherence data (items 9 and 10). The Genesys access decisions (sign-in type, topics, limits) are still open | `lib/feed/GencloudFeed.ts`, constructed in `createLive()` in `lib/server/runtime.ts` |
+| 36 | **One floor on screen for everyone** | Found 2 December 2026. The server has a single floor on screen (Genesys US East or US West, the simulator, or the demo floor), and an Admin's switch changes it for every console (`setFloorSource()`, `POST /api/feed`). With sign-in (item 2) roles come from that floor, so switching to US West tells everyone on US East who is not on a list "You do not have access to this floor", and desktop alerts come only from the floor on screen, so the other org's agents stop getting pop-ups. Switching to the simulator or the demo floor does the same to everyone. Only replays and an Admin's "View as" are per person. Until fixed: do not switch the live floor during floor hours. Planned fix: a floor per person (each person sees their own org; Admins choose for themselves; simulator and demo per session). Related to item 11 | `registry` and `setFloorSource()` in `lib/server/runtime.ts`; `identityFloor()`; `pushBatch` |
 
 ## 2. Product gaps
 
