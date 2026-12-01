@@ -70,14 +70,51 @@ export function parseDomain(raw: unknown): string | null {
   return /^[A-Z0-9]{4,12}$/.test(id) ? id : null;
 }
 
-/** The reason from a request body: absent or blank is none (null); too long or not text is an error. */
+/**
+ * The reason from a request body: absent or blank is none (null); too long or not text is an error.
+ * Control characters become spaces, so every reason can be saved as text.
+ */
 export function parseRemarks(raw: unknown): string | null | Failure {
   if (raw === undefined || raw === null) return null;
   if (typeof raw !== "string") return { status: 400, error: "remarks must be text." };
-  const text = raw.trim();
+  const text = raw.replace(/[\u0000-\u001f\u007f-\u009f]/g, " ").trim();
   if (text.length > REMARKS_MAX) return { status: 400, error: `remarks are limited to ${REMARKS_MAX} characters.` };
   return text || null;
 }
+
+// How often each agent's app may call, so one stuck in a loop cannot slow the console for everyone.
+// Counted per Domain ID, not per address: the office's PCs may share one. In memory, per process.
+export const RATE_WINDOW_MS = 60_000;
+export const RATE_MAX = { list: 60, ack: 30 } as const;
+/** The most counts kept, so made-up Domain IDs cannot grow the map without end. */
+export const RATE_MAX_ENTRIES = 5000;
+type Count = { n: number; until: number };
+const rg = globalThis as typeof globalThis & { __rtmDesktopRate?: Map<string, Count> };
+const counts = (): Map<string, Count> => (rg.__rtmDesktopRate ??= new Map());
+
+/** Count one call. Seconds until the agent's app may call again, or 0 when this call may go ahead. */
+export function rateWait(key: "live" | "test", action: keyof typeof RATE_MAX, domain: string, now = Date.now()): number {
+  const m = counts(), k = `${key}:${action}:${domain}`, c = m.get(k);
+  if (c && c.until > now) {
+    if (c.n >= RATE_MAX[action]) return Math.ceil((c.until - now) / 1000);
+    c.n++;
+    return 0;
+  }
+  // Put back at the end, so the map stays oldest window first and the first entry is the one to drop.
+  m.delete(k);
+  if (m.size >= RATE_MAX_ENTRIES) m.delete(m.keys().next().value!);
+  m.set(k, { n: 1, until: now + RATE_WINDOW_MS });
+  return 0;
+}
+
+/** The 429 for a call over the limit, or null when it may go ahead. */
+export function tooMany(key: "live" | "test", action: keyof typeof RATE_MAX, domain: string): Response | null {
+  const wait = rateWait(key, action, domain);
+  return wait ? Response.json({ error: "Too many requests. Try again after the seconds in Retry-After." }, { status: 429, headers: { ...NO_STORE, "Retry-After": String(wait) } }) : null;
+}
+
+/** Tests only: forget every count. */
+export const resetRate = (): void => { delete rg.__rtmDesktopRate; };
 
 /** Did this call-out nudge the agent? Those at the nudge stage did, and the critical route also nudges at the leader stage. */
 function nudged(S: EngineState, r: Instance): boolean {
