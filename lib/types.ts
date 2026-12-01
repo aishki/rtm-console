@@ -255,6 +255,8 @@ export interface TickMsg {
 export interface InitMsg extends TickMsg {
   type: "init";
   view: View; people: PeopleDirectory | null;
+  /** The signed-in person; `role` is their real role, not the one they are viewing as. */
+  me: { name: string; domainId: string; role: Role };
   feed: FeedKind;
   /** Simulator only: the teams and agents carry real names from the Gencloud roster. */
   realNames: boolean;

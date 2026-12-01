@@ -12,6 +12,9 @@ export type { Denied, Me };
 /** The "View as" selector, for signed-in Admins only. */
 export const VIEW_AS = env().NEXT_PUBLIC_VIEW_AS === "1";
 
+/** Only a signed-in Admin (their real role, not the one they are viewing as) may use "View as", and only while it is switched on. */
+export const canViewAs = (me: Pick<Me, "role">, viewAs: boolean = VIEW_AS): boolean => viewAs && me.role === "admin";
+
 export const VIEW_COOKIE = "rtm_view";
 const COOKIE = { path: "/", sameSite: "lax", httpOnly: true } as const;
 

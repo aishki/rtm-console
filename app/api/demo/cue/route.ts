@@ -1,7 +1,7 @@
 import { authorize, deny, readJson } from "@/lib/server/guard";
 import { demoCue, demoFloor } from "@/lib/server/runtime";
 import { canCue, cueAgentName } from "@/lib/server/demo";
-import { VIEW_AS } from "@/lib/server/session";
+import { canViewAs } from "@/lib/server/session";
 
 /**
  * A presenter's cue on the demo floor: { action: "next" | "reset" }. "next" moves the cue agent to their
@@ -13,7 +13,7 @@ export async function POST(req: Request) {
   const ctx = await authorize();
   if (ctx instanceof Response) return ctx;
   // An Admin off the demo floor gets the 409 below; anyone else without the keys is refused here.
-  if (!ctx.perms.feed && !canCue(ctx.rt, ctx.perms, VIEW_AS)) return deny(403, "Your role does not allow this action.");
+  if (!ctx.perms.feed && !canCue(ctx.rt, ctx.perms, canViewAs(ctx.me))) return deny(403, "Your role does not allow this action.");
   const { action } = await readJson(req);
   if (action !== "next" && action !== "reset") return deny(400, "Unknown cue.");
   const res = demoCue(action, ctx.view.role === "agent" ? ctx.view.who : null);

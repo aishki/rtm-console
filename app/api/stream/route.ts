@@ -27,7 +27,7 @@ export async function GET(req: Request) {
         let since = sinceNow(rt);
         // What this connection has, so each tick carries only the agents, incidents and counts that changed.
         const sent = newSent();
-        send(initMsg(rt, view, sent));
+        send(initMsg(rt, view, ctx.me, sent));
         unsubscribe = rt.subscribe(batch => {
           const msg = tickMsg(rt, view, since, batch, sent);
           since = sinceNow(rt);

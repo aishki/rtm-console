@@ -4,7 +4,7 @@ import { PERMS, inScope, leadersOf, peopleDirectory, scopeAgents, scopeIncidents
 import { queueMapRev, loadQueueMap } from "./queueMapStore";
 import { SimFeed } from "@/lib/feed/SimFeed";
 import type { Batch, Runtime } from "./runtime";
-import { VIEW_AS } from "./session";
+import { type Me, canViewAs } from "./session";
 import { canCue, cueAgentName, isDemoPresenter } from "./demo";
 
 /** What a subscriber already has: the ledger revision, the roster it got members from, and the mapping revision. */
@@ -112,16 +112,22 @@ export function tickMsg(rt: Runtime, view: View, since: Since | null, batch: Bat
 /** True for a simulation that carries real team and agent names. */
 export const usesRealNames = (rt: Runtime): boolean => rt.feed instanceof SimFeed && rt.feed.seed.real;
 
+/** Who is signed in (their real role) and the "View as" directory, which only an Admin with View as on is sent. */
+export function initIdentity(S: Parameters<typeof peopleDirectory>[0], me: Me, viewAs: boolean): Pick<InitMsg, "me" | "people"> {
+  return { me: { name: me.name, domainId: me.domainId, role: me.role }, people: viewAs ? peopleDirectory(S) : null };
+}
+
 /** The first message on a connection. `sent` starts recording what the connection has from here. */
-export function initMsg(rt: Runtime, view: View, sent?: Sent): InitMsg {
+export function initMsg(rt: Runtime, view: View, me: Me, sent?: Sent): InitMsg {
   const S = rt.engine.S;
+  const viewAs = canViewAs(me);
   // A nudge that arrived while the agent's console was closed (they may have come from the desktop alert).
   const waiting = view.role === "agent" && view.who ? rt.pendingNudge(view.who) : null;
   return {
     ...tickMsg(rt, view, null, { toasts: [], nudges: waiting ? [waiting] : [] }, sent),
-    type: "init", view, people: VIEW_AS ? peopleDirectory(S) : null,
+    type: "init", view, ...initIdentity(S, me, viewAs),
     feed: rt.feed.kind, realNames: usesRealNames(rt), genesysOrg: rt.genesysOrg ?? null, canSwitchFeed: PERMS[view.role].feed,
-    cueAgent: canCue(rt, PERMS[view.role], VIEW_AS) ? cueAgentName(rt) : null,
-    canCue: canCue(rt, PERMS[view.role], VIEW_AS),
+    cueAgent: canCue(rt, PERMS[view.role], viewAs) ? cueAgentName(rt) : null,
+    canCue: canCue(rt, PERMS[view.role], viewAs),
   };
 }
