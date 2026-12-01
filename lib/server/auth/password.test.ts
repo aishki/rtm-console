@@ -41,7 +41,20 @@ describe("verifyPassword", () => {
   it("locks for 15 minutes on the 10th wrong password", async () => {
     const cgs = seed({ throttle: { passwordFailures: 9, lockedUntil: null } });
     expect(await verifyPassword(cgs, ID, "nope", meta, now)).toEqual({ ok: false, reason: "locked", minutes: 15 });
+    expect(cgs.events).toEqual([{ domainId: ID, outcome: "bad_password", ...meta }]);
     expect(cgs.throttles.get(ID)).toEqual({ passwordFailures: 0, lockedUntil: new Date(now.getTime() + 15 * 60_000) });
+  });
+
+  it("shows at most 15 minutes for a far-future lock", async () => {
+    const cgs = seed({ throttle: { passwordFailures: 0, lockedUntil: new Date("9999-12-31T00:00:00Z") } });
+    expect(await verifyPassword(cgs, ID, "right-pass", meta, now)).toEqual({ ok: false, reason: "locked", minutes: 15 });
+  });
+
+  it("keeps the locked answer when the password_locked audit throws", async () => {
+    const cgs = seed({ throttle: { passwordFailures: 0, lockedUntil: new Date(now.getTime() + 60_000) } });
+    cgs.audit = async () => { throw new Error("write refused"); };
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    expect(await verifyPassword(cgs, ID, "right-pass", meta, now)).toEqual({ ok: false, reason: "locked", minutes: 1 });
   });
 
   it("stays locked without comparing or counting while the lock is in the future", async () => {
@@ -75,9 +88,10 @@ describe("verifyPassword", () => {
   });
 
   it("answers unknown when the associate is not active", async () => {
-    const cgs = seed({ associates: [] });
+    const cgs = seed({ associates: [], throttle: { passwordFailures: 3, lockedUntil: null } });
     expect(await verifyPassword(cgs, ID, "right-pass", meta, now)).toEqual({ ok: false, reason: "unknown" });
     expect(cgs.events).toEqual([]);
+    expect(cgs.throttles.get(ID)?.passwordFailures).toBe(3);
   });
 
   it("answers temporary for a temporary password: clears the throttle, no success event", async () => {

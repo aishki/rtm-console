@@ -1,6 +1,7 @@
 import { MongoClient, MongoServerError, type Collection, type Document } from "mongodb";
 import { env, mongoDbName } from "@/lib/env";
 import { normalizeDomainId } from "./domainId";
+import { MAX_FAILURES } from "./rules";
 
 // CGSAuth's MongoDB, shared with cgsone: who may sign in, their password hash, and the lockout and
 // audit rows both apps write. Only `loginthrottles` and `loginauditlogs` are ever written here.
@@ -38,8 +39,6 @@ const COLLECTIONS = {
 } as const;
 
 const DUPLICATE_KEY = 11000;
-/** Failures that lock the account (shared with cgsone). */
-const MAX_FAILURES = 10;
 /** Stands in for a lock time that cannot be read: treated as locked. */
 const FAR_FUTURE = new Date("9999-12-31T00:00:00Z");
 

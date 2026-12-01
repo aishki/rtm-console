@@ -1,10 +1,9 @@
 import bcrypt from "bcryptjs";
 import type { Associate, CgsAuth, LoginEvent } from "./cgsauth";
 import { normalizeDomainId } from "./domainId";
+import { LOCK_MS, MAX_FAILURES } from "./rules";
 
-// Same lockout as cgsone (lib/auth/loginOtpRules.js): 10 wrong passwords in a row lock for 15 minutes.
-export const MAX_FAILURES = 10;
-export const LOCK_MS = 15 * 60_000;
+export { MAX_FAILURES, LOCK_MS };
 
 // Compared against when a Domain ID has no credential, so unknown IDs cost the same time as wrong passwords.
 const DUMMY_HASH = "$2a$10$AUPN2PR4rIjPzY3cqxIxuOi8KkGa2wMa0F09U2znbJidfxh/12ju.";
@@ -34,13 +33,13 @@ export async function verifyPassword(
     }
   };
 
-  const credential = await cgs.credential(domainId);
-  if (credential) {
-    const lockedUntil = (await cgs.throttle(domainId))?.lockedUntil;
-    if (lockedUntil && lockedUntil.getTime() > now.getTime()) {
-      await audit("password_locked");
-      return { ok: false, reason: "locked", minutes: Math.ceil((lockedUntil.getTime() - now.getTime()) / 60000) };
-    }
+  // Both are read for every ID so unknown and known IDs cost the same.
+  const [credential, throttle] = await Promise.all([cgs.credential(domainId), cgs.throttle(domainId)]);
+  const lockedUntil = credential ? throttle?.lockedUntil : null;
+  if (lockedUntil && lockedUntil.getTime() > now.getTime()) {
+    await audit("password_locked");
+    const minutes = Math.ceil((lockedUntil.getTime() - now.getTime()) / 60000);
+    return { ok: false, reason: "locked", minutes: Math.min(minutes, LOCK_MS / 60000) };
   }
 
   const matches = await bcrypt.compare(password, credential?.hash ?? DUMMY_HASH);
