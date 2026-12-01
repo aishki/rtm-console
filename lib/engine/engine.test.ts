@@ -467,6 +467,16 @@ describe("scoping", () => {
     expect(inScope(e.S, agentV, L.find(r => r.isFloor)!)).toBe(false);
   });
 
+  it("shows an agent view without a person nothing", () => {
+    const { e } = floor();
+    const nobody: View = { role: "agent", who: null };
+    const floorCall = e.S.ledger.find(r => r.isFloor)!;
+    expect(inScope(e.S, nobody, floorCall)).toBe(false);
+    expect(scopeLedger(e.S, nobody, e.S.ledger)).toEqual([]);
+    expect(scopeAgents(e.S, nobody)).toEqual([]);
+    expect(scopeIncidents(e.S, nobody, e.S.incidents)).toEqual([]);
+  });
+
   it("scopes incidents", () => {
     const { e } = floor();
     expect(scopeIncidents(e.S, admin, e.S.incidents)).toHaveLength(4);
