@@ -42,11 +42,14 @@ const seed = (over: { mustChangePassword?: boolean; lockedUntil?: Date; credenti
     throttles: over.lockedUntil ? { [ID]: { passwordFailures: 0, lockedUntil: over.lockedUntil } } : undefined,
   });
 
+/** One connected org (commercial) with the given floor. */
+const one = (f: Floor | null) => [{ org: "commercial" as const, floor: f }];
+
 const deps = (over: Partial<LoginDeps> = {}): LoginDeps & { created: SessionRow[] } => {
   const created: SessionRow[] = [];
   return {
     cgs: seed(),
-    floor: () => floor,
+    floors: () => one(floor),
     lists: { admins: new Set([ADMIN]), seniors: new Set<string>() },
     store: { createSession: vi.fn(async (row: SessionRow) => { created.push(row); }) },
     created,
@@ -65,7 +68,7 @@ describe("checkDomainId", () => {
   });
 
   it("answers the same 404 when the associate is not on the floor and not listed", async () => {
-    expect(await checkDomainId(deps({ floor: () => otherFloor }), ID, "ip", now)).toEqual({ status: 404, error: UNKNOWN });
+    expect(await checkDomainId(deps({ floors: () => one(otherFloor) }), ID, "ip", now)).toEqual({ status: 404, error: UNKNOWN });
   });
 
   it("answers the same 404 when the associate has no credential", async () => {
@@ -73,16 +76,16 @@ describe("checkDomainId", () => {
   });
 
   it("answers 503 with the starting text while the floor is not loaded and the ID is not listed", async () => {
-    expect(await checkDomainId(deps({ floor: () => null }), ID, "ip", now)).toEqual({ status: 503, error: STARTING });
+    expect(await checkDomainId(deps({ floors: () => one(null) }), ID, "ip", now)).toEqual({ status: 503, error: STARTING });
   });
 
   it("answers every unlisted ID the same 503 while the floor starts, without asking CGSAuth", async () => {
     const cgs = seed();
     const asked = [vi.spyOn(cgs, "associate"), vi.spyOn(cgs, "credential")];
-    const d = deps({ cgs, floor: () => null });
+    const d = deps({ cgs, floors: () => one(null) });
     expect(await checkDomainId(d, ID, "ip", now)).toEqual({ status: 503, error: STARTING });
     expect(await checkDomainId(d, "AG00000", "ip", now)).toEqual({ status: 503, error: STARTING });
-    expect(await checkDomainId(deps({ cgs, floor: () => ({ ...floor, agents: [] }) }), "AG00000", "ip", now)).toEqual({ status: 503, error: STARTING });
+    expect(await checkDomainId(deps({ cgs, floors: () => one({ ...floor, agents: [] }) }), "AG00000", "ip", now)).toEqual({ status: 503, error: STARTING });
     for (const spy of asked) expect(spy).not.toHaveBeenCalled();
   });
 
@@ -91,7 +94,7 @@ describe("checkDomainId", () => {
       associates: [{ domainId: ADMIN, firstName: "Ada", lastName: "Min" }],
       credentials: { [ADMIN]: { hash, passwordChangedAt: null, mustChangePassword: false } },
     });
-    expect(await checkDomainId(deps({ cgs, floor: () => null }), ADMIN, "ip", now)).toEqual({ status: 200, domainId: ADMIN, initials: "AG" });
+    expect(await checkDomainId(deps({ cgs, floors: () => one(null) }), ADMIN, "ip", now)).toEqual({ status: 200, domainId: ADMIN, initials: "AG" });
   });
 
   it("answers 503 with the unavailable text when CGSAuth is unset or down", async () => {
@@ -158,7 +161,7 @@ describe("signIn", () => {
   it("answers 404 for an ID not on the floor and not listed without asking CGSAuth", async () => {
     const cgs = seed();
     const calls = (["associate", "credential", "throttle", "addFailure", "lock", "audit"] as const).map(m => vi.spyOn(cgs, m));
-    const d = deps({ cgs, floor: () => otherFloor });
+    const d = deps({ cgs, floors: () => one(otherFloor) });
     expect(await signIn(d, { domainId: ID, password: "nope" }, meta)).toEqual({ status: 404, error: UNKNOWN });
     expect(await signIn(d, { domainId: ID, password: PASSWORD }, meta)).toEqual({ status: 404, error: UNKNOWN });
     for (const c of calls) expect(c).not.toHaveBeenCalled();
@@ -170,7 +173,7 @@ describe("signIn", () => {
   it("answers 404 for the right password when the person leaves the floor while CGSAuth answers", async () => {
     let calls = 0;
     // On the floor for the check before the password, gone by the check after it.
-    const d = deps({ floor: () => (calls++ === 0 ? floor : otherFloor) });
+    const d = deps({ floors: () => one(calls++ === 0 ? floor : otherFloor) });
     expect(await signIn(d, { domainId: ID, password: PASSWORD }, meta)).toEqual({ status: 404, error: UNKNOWN });
     expect(d.created).toEqual([]);
   });
@@ -178,7 +181,7 @@ describe("signIn", () => {
   it("answers 503 with the starting text while the floor is not loaded, without asking CGSAuth", async () => {
     const cgs = seed();
     const verify = vi.spyOn(cgs, "credential");
-    expect(await signIn(deps({ cgs, floor: () => null }), { domainId: ID, password: PASSWORD }, meta)).toEqual({ status: 503, error: STARTING });
+    expect(await signIn(deps({ cgs, floors: () => one(null) }), { domainId: ID, password: PASSWORD }, meta)).toEqual({ status: 503, error: STARTING });
     expect(verify).not.toHaveBeenCalled();
     expect(cgs.events).toEqual([]);
   });
@@ -186,7 +189,7 @@ describe("signIn", () => {
   it("checks a listed Admin's password while the floor is not loaded", async () => {
     const cgs = seed();
     const verify = vi.spyOn(cgs, "credential");
-    const r = await signIn(deps({ cgs, floor: () => null }), { domainId: ADMIN, password: "nope" }, meta);
+    const r = await signIn(deps({ cgs, floors: () => one(null) }), { domainId: ADMIN, password: "nope" }, meta);
     // The Admin has no credential in the seed: CGSAuth was asked and said unknown.
     expect(verify).toHaveBeenCalledWith(ADMIN);
     expect(r).toEqual({ status: 404, error: UNKNOWN });
@@ -237,5 +240,36 @@ describe("signIn", () => {
     await signIn(deps({ cgs }), { domainId: ID, password: PASSWORD }, meta);
     expect(log).toHaveBeenCalledTimes(1);
     expect(String(log.mock.calls[0][0])).not.toContain(PASSWORD);
+  });
+});
+
+describe("across orgs", () => {
+  const specialtyFloor: Floor = { ...floor };
+  const two = (gbd: Floor | null) => () => [
+    { org: "gbd" as const, floor: gbd },
+    { org: "specialty" as const, floor: specialtyFloor },
+  ];
+
+  it("lets an agent only on specialty sign in while gbd is not ready", async () => {
+    const d = deps({ floors: two(null) });
+    expect(await checkDomainId(d, ID, "ip", now)).toEqual({ status: 200, domainId: ID, initials: "AG" });
+    const r = await signIn(d, { domainId: ID, password: PASSWORD }, meta);
+    expect(r.status).toBe(200);
+  });
+
+  it("answers 503 starting for a person on no ready org while gbd is not loaded, before CGSAuth", async () => {
+    const cgs = seed();
+    const verify = vi.spyOn(cgs, "credential");
+    const d = deps({ cgs, floors: () => [{ org: "gbd" as const, floor: null }, { org: "specialty" as const, floor: otherFloor }] });
+    expect(await checkDomainId(d, ID, "ip", now)).toEqual({ status: 503, error: STARTING });
+    expect(await signIn(d, { domainId: ID, password: PASSWORD }, meta)).toEqual({ status: 503, error: STARTING });
+    expect(verify).not.toHaveBeenCalled();
+  });
+
+  it("answers 404 unknown for a person on no org when every org is ready", async () => {
+    const d = deps({ floors: () => [{ org: "gbd" as const, floor: otherFloor }, { org: "specialty" as const, floor: otherFloor }] });
+    expect(await checkDomainId(d, ID, "ip", now)).toEqual({ status: 404, error: UNKNOWN });
+    expect(await signIn(d, { domainId: ID, password: PASSWORD }, meta)).toEqual({ status: 404, error: UNKNOWN });
+    expect(d.created).toEqual([]);
   });
 });
