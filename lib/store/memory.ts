@@ -2,7 +2,7 @@ import { defaultRules } from "@/lib/engine/rules";
 import { isOrgId } from "@/lib/orgs";
 import { loadActiveOrg, saveActiveOrg } from "@/lib/server/tokenStore";
 import { RTM_DIR, readQueueMapFile, writeQueueMapFile, writeRosterFile } from "./files";
-import type { Store } from "./store";
+import type { SessionRow, Store } from "./store";
 
 /**
  * Keeps nothing in a database: development without one, unit tests and CSV replays. Rules and their
@@ -12,6 +12,7 @@ import type { Store } from "./store";
  */
 export function memoryStore(opts: { dir?: string | null } = {}): Store {
   const dir = opts.dir === undefined ? RTM_DIR() : opts.dir;
+  const sessions = new Map<string, SessionRow>();
   return {
     kind: "memory",
     loadRules: async () => defaultRules(),
@@ -40,6 +41,20 @@ export function memoryStore(opts: { dir?: string | null } = {}): Store {
     notificationSent() {},
     eventsReceived() {},
     eventsCleared() {},
+    async createSession(s) { sessions.set(s.hash, { ...s }); },
+    async readSessionRow(hash, now) {
+      const s = sessions.get(hash);
+      return s && s.expiresAt > now ? { ...s } : null;
+    },
+    async sessionChecked(hash, at) {
+      const s = sessions.get(hash);
+      if (s) s.checkedAt = at;
+    },
+    async deleteSession(hash) { sessions.delete(hash); return []; },
+    async purgeSessions(now) {
+      for (const [h, s] of sessions) if (s.expiresAt <= now) sessions.delete(h);
+      return [];
+    },
     flush: async () => {},
     close: async () => {},
   };

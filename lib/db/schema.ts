@@ -35,8 +35,21 @@ export interface AgentRuleState {
   updated_at: Generated<Timestamp>;
 }
 
+export interface AppSession {
+  checked_at: Timestamp;
+  created_at: Timestamp;
+  domain_id: string;
+  expires_at: Timestamp;
+  ip: Generated<string>;
+  name: string;
+  pwd_changed_at: Timestamp | null;
+  session_hash: string;
+  user_agent: Generated<string>;
+}
+
 export interface AuditEvent {
   action: string;
+  actor_domain_id: string | null;
   actor_id: string | null;
   actor_role: string | null;
   after: Json | null;
@@ -313,6 +326,7 @@ export interface Tower {
 
 export interface DB {
   agent_rule_state: AgentRuleState;
+  app_session: AppSession;
   audit_event: AuditEvent;
   genesys_org: GenesysOrg;
   genesys_region: GenesysRegion;

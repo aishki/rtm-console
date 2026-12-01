@@ -472,6 +472,28 @@ export function postgresStore(db: Kysely<DB>, opts: { foldMs?: number; log?: (ms
       };
     },
 
+    async createSession(s) {
+      await db.insertInto("app_session").values({
+        session_hash: s.hash, domain_id: s.domainId, name: s.name, created_at: s.createdAt, expires_at: s.expiresAt,
+        checked_at: s.checkedAt, pwd_changed_at: s.pwdChangedAt, ip: s.ip, user_agent: s.userAgent,
+      }).execute();
+    },
+    async readSessionRow(hash, now) {
+      const r = await db.selectFrom("app_session").selectAll().where("session_hash", "=", hash).where("expires_at", ">", now).executeTakeFirst();
+      return r ? { hash: r.session_hash, domainId: r.domain_id, name: r.name, createdAt: r.created_at, expiresAt: r.expires_at, checkedAt: r.checked_at, pwdChangedAt: r.pwd_changed_at, ip: r.ip, userAgent: r.user_agent } : null;
+    },
+    async sessionChecked(hash, at) {
+      await db.updateTable("app_session").set({ checked_at: at }).where("session_hash", "=", hash).execute();
+    },
+    async deleteSession(hash) {
+      await db.deleteFrom("app_session").where("session_hash", "=", hash).execute();
+      return [];
+    },
+    async purgeSessions(now) {
+      await db.deleteFrom("app_session").where("expires_at", "<=", now).execute();
+      return [];
+    },
+
     async saveQueueMap(rows, by) {
       await flush(); // anything waiting goes first, so the order stays as it happened
       await db.transaction().execute(tx => writeQueueMap(tx, rows, by, "queue_lob_map.upload"));

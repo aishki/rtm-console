@@ -58,7 +58,7 @@ describe.skipIf(!url)("PostgreSQL: migrations and the store", () => {
   it("migrates an empty database, and a second run does nothing", async () => {
     const first = await migrator().migrateToLatest();
     expect(first.error).toBeUndefined();
-    expect(first.results?.map(r => r.status)).toEqual(["Success", "Success", "Success", "Success", "Success", "Success", "Success", "Success"]);
+    expect(first.results?.map(r => r.status)).toEqual(Array(9).fill("Success"));
     const second = await migrator().migrateToLatest();
     expect(second.error).toBeUndefined();
     expect(second.results).toEqual([]);
@@ -563,6 +563,28 @@ describe.skipIf(!url)("PostgreSQL: migrations and the store", () => {
     hold.thr = 0; store.ruleChanged(hold);
     await store.flush();
     expect((await postgresStore(db).loadRules()).find(r => r.id === "hold")!.thr).toBe(120);
+    await store.close().catch(() => {});
+  });
+
+  it("keeps sessions: reads one until it expires, notes a check, signs out and purges", async () => {
+    const store = postgresStore(db, { log: () => {} });
+    const t0 = new Date("2026-12-02T12:00:00Z");
+    const row = (hash: string, expiresAt: Date) => ({ hash, domainId: "AG12345", name: "Test Agent", createdAt: t0, expiresAt, checkedAt: t0, pwdChangedAt: new Date("2026-11-01T00:00:00Z"), ip: "10.0.0.1", userAgent: "vitest" });
+    const later = new Date(t0.getTime() + 12 * 3600_000);
+    await store.createSession(row("h-live", later));
+    expect(await store.readSessionRow("h-live", t0)).toEqual(row("h-live", later));
+    expect(await store.readSessionRow("h-live", later)).toBeNull();
+    expect(await store.readSessionRow("h-none", t0)).toBeNull();
+    const at = new Date(t0.getTime() + 300_000);
+    await store.sessionChecked("h-live", at);
+    expect((await store.readSessionRow("h-live", t0))?.checkedAt).toEqual(at);
+    expect(await store.deleteSession("h-live")).toEqual([]);
+    expect(await store.readSessionRow("h-live", t0)).toBeNull();
+    await store.createSession(row("h-old", new Date(t0.getTime() - 1000)));
+    await store.createSession(row("h-new", later));
+    await store.purgeSessions(t0);
+    const left = await db.selectFrom("app_session").select("session_hash").execute();
+    expect(left.map(r => r.session_hash)).toEqual(["h-new"]);
     await store.close().catch(() => {});
   });
 

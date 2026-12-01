@@ -1,0 +1,42 @@
+import { describe, expect, it } from "vitest";
+import { memoryStore } from "./memory";
+import type { SessionRow } from "./store";
+
+const t0 = new Date("2026-12-02T12:00:00Z");
+const later = new Date(t0.getTime() + 12 * 3600_000);
+const row = (hash: string, expiresAt: Date): SessionRow => ({ hash, domainId: "AG12345", name: "Test Agent", createdAt: t0, expiresAt, checkedAt: t0, pwdChangedAt: new Date("2026-11-01T00:00:00Z"), ip: "10.0.0.1", userAgent: "vitest" });
+
+describe("memory store sessions", () => {
+  it("reads a created session until it expires", async () => {
+    const s = memoryStore({ dir: null });
+    await s.createSession(row("a", later));
+    expect(await s.readSessionRow("a", t0)).toEqual(row("a", later));
+    expect(await s.readSessionRow("a", later)).toBeNull();
+    expect(await s.readSessionRow("missing", t0)).toBeNull();
+  });
+
+  it("notes a check", async () => {
+    const s = memoryStore({ dir: null });
+    await s.createSession(row("a", later));
+    const at = new Date(t0.getTime() + 300_000);
+    await s.sessionChecked("a", at);
+    expect((await s.readSessionRow("a", t0))?.checkedAt).toEqual(at);
+    await s.sessionChecked("missing", at);
+  });
+
+  it("deletes a session", async () => {
+    const s = memoryStore({ dir: null });
+    await s.createSession(row("a", later));
+    expect(await s.deleteSession("a")).toEqual([]);
+    expect(await s.readSessionRow("a", t0)).toBeNull();
+  });
+
+  it("purges only the expired ones", async () => {
+    const s = memoryStore({ dir: null });
+    await s.createSession(row("old", new Date(t0.getTime() - 1000)));
+    await s.createSession(row("new", later));
+    expect(await s.purgeSessions(t0)).toEqual([]);
+    expect(await s.readSessionRow("old", new Date(t0.getTime() - 2000))).toBeNull();
+    expect(await s.readSessionRow("new", t0)).not.toBeNull();
+  });
+});

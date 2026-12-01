@@ -87,6 +87,14 @@ export interface SourceEvent {
 /** What the floor shows: a Genesys org's feed, or the simulator. */
 export interface FloorChoice { source: FloorSource; org: OrgId }
 
+/** A signed-in browser. `hash` is the SHA-256 of its cookie; `pwdChangedAt` the CGSAuth password stamp seen at sign-in. */
+export interface SessionRow {
+  hash: string; domainId: string; name: string;
+  createdAt: Date; expiresAt: Date; checkedAt: Date;
+  pwdChangedAt: Date | null;
+  ip: string; userAgent: string;
+}
+
 // Every audited change takes `by`: who made it (a uid; null for an Admin or Senior Leader, who
 // have no person) and as what role. It becomes audit_event.actor_id and actor_role.
 
@@ -138,6 +146,18 @@ export interface Store {
   eventsReceived(events: SourceEvent[]): void;
   /** A new floor day began at `since` (its midnight): the events from before it are emptied, for every org. */
   eventsCleared(since: Date): void;
+
+  // Sessions are awaited directly, not through the write queue: sign-in must know the session was kept.
+  /** A person signed in. */
+  createSession(s: SessionRow): Promise<void>;
+  /** The session, or null when it is missing or has expired (`expiresAt <= now`). */
+  readSessionRow(hash: string, now: Date): Promise<SessionRow | null>;
+  /** CGSAuth was asked about this session at `at`. */
+  sessionChecked(hash: string, at: Date): Promise<void>;
+  /** Sign out: delete the session. Returns the endpoints of the push subscriptions removed with it (none until Task 10). */
+  deleteSession(hash: string): Promise<string[]>;
+  /** Delete the sessions that expired by `now`. Returns the endpoints of the push subscriptions removed with them (none until Task 10). */
+  purgeSessions(now: Date): Promise<string[]>;
 
   /** Write whatever is waiting. */
   flush(): Promise<void>;
