@@ -121,6 +121,14 @@ describe("CGSAuth sign-in settings", () => {
     expect(paths({ ...BASE, MONGODB_URI_CGSAUTH: "mongodb://u:p@h1,h2/db" })).toEqual([]);
   });
 
+  it("holds the CGSAuth URI to the TLS policy: no switched-off checks outside development and test", () => {
+    const prod = { APP_ENV: "production", PERSISTENCE_MODE: "postgres", DATABASE_URL: "postgres://u:p@h/db" };
+    expect(problems({ ...prod, MONGODB_URI_CGSAUTH: "mongodb+srv://u:p@h/db?tls=false" })).toEqual(["MONGODB_URI_CGSAUTH must not turn off TLS checks outside development or test"]);
+    expect(paths({ ...prod, MONGODB_URI_CGSAUTH: "mongodb+srv://u:p@h/db?retryWrites=true&TLSInsecure=true" })).toEqual(["MONGODB_URI_CGSAUTH"]);
+    expect(paths({ ...BASE, MONGODB_URI_CGSAUTH: "mongodb+srv://u:p@h/db?tls=false" })).toEqual([]);
+    expect(paths({ ...prod, MONGODB_URI_CGSAUTH: "mongodb+srv://u:p@h/db?retryWrites=true&w=majority" })).toEqual([]);
+  });
+
   it("reads the admin and senior lists, and keeps only well-formed Domain IDs", () => {
     expect(paths({ ...BASE, RTM_ADMIN_IDS: "AG12345, ag54321", RTM_SENIOR_IDS: "AG11111" })).toEqual([]);
     expect(idList("AG12345, ag54321,bad")).toEqual(new Set(["AG12345", "AG54321"]));

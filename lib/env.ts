@@ -27,7 +27,10 @@ const secret = (min: number) => text()
   .refine(v => !PLACEHOLDER.test(v.trim()), "is still a placeholder value");
 const flag = () => z.enum(["0", "1"], { error: 'must be "1" or "0"' });
 const int = (min: number, max: number) => z.coerce.number({ error: "must be a whole number" }).int("must be a whole number").min(min).max(max);
-const mongoUrl = () => text().regex(/^mongodb(\+srv)?:\/\//, "must start with mongodb:// or mongodb+srv://");
+const mongoUrl = () => text()
+  .regex(/^mongodb(\+srv)?:\/\//, { error: "must start with mongodb:// or mongodb+srv://", abort: true })
+  .min(20, "must be at least 20 characters")
+  .refine(v => !PLACEHOLDER.test(v.trim()), "is still a placeholder value");
 const supportUrl = () => text().regex(/^(https:\/\/|mailto:)/, "must start with https:// or mailto:");
 const pgUrl = () => text().regex(/^postgres(ql)?:\/\//, "must start with postgres:// or postgresql://");
 
@@ -124,6 +127,9 @@ function checkTls(v: { APP_ENV: AppEnv; DB_SSLMODE: string; DB_CA_CERT?: string 
   if (v.DB_CA_CERT && !existsSync(v.DB_CA_CERT)) add({ path: "DB_CA_CERT", message: "names a file that does not exist" });
 }
 
+/** Query options that switch off TLS or its certificate checks in a MongoDB connection string. */
+const MONGO_TLS_OFF = /[?&](tls|ssl)=false(&|$)|[?&](tlsInsecure|tlsAllowInvalidCertificates|tlsAllowInvalidHostnames)=/i;
+
 const all = (keys: readonly string[], v: Raw) => keys.every(k => v[k] !== undefined);
 const none = (keys: readonly string[], v: Raw) => keys.every(k => v[k] === undefined);
 
@@ -136,6 +142,9 @@ const serverSchema = z.object(fields).superRefine((v, ctx) => {
   }
   checkDatabase(raw, v.PERSISTENCE_MODE === "postgres", add);
   checkTls(v, add);
+  if (v.MONGODB_URI_CGSAUTH && MONGO_TLS_OFF.test(v.MONGODB_URI_CGSAUTH) && !SAFE_ENVS.includes(v.APP_ENV)) {
+    add({ path: "MONGODB_URI_CGSAUTH", message: "must not turn off TLS checks outside development or test" });
+  }
 
   const oauth = ["GENCLOUD_CLIENT_ID", "GENCLOUD_CLIENT_SECRET"];
   if (!all(oauth, raw) && !none(oauth, raw)) for (const k of oauth) if (raw[k] === undefined) add({ path: k, message: "is missing: the Genesys OAuth client needs both its ID and its secret" });
