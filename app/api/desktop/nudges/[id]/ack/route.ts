@@ -1,5 +1,5 @@
 import { readJson } from "@/lib/server/guard";
-import { BAD_DOMAIN, reply, NO_KEY, ackNudge, ackTest, fail, parseDomain, parseRemarks, requestKey } from "@/lib/server/desktop";
+import { BAD_DOMAIN, reply, NO_KEY, ackNudge, ackTest, fail, parseDomain, parseRemarks, requestKey, tooMany } from "@/lib/server/desktop";
 import { liveRuntime } from "@/lib/server/runtime";
 
 /** Acknowledge one nudge from the agent desktop app: { usdomain, remarks? }. The console, ledger and web pop-up clear at once. */
@@ -11,6 +11,8 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   const body = await readJson(req);
   const domain = parseDomain(body.usdomain);
   if (!domain) return fail(BAD_DOMAIN);
+  const slow = tooMany(key, "ack", domain);
+  if (slow) return slow;
   const remarks = parseRemarks(body.remarks);
   if (remarks && typeof remarks === "object") return fail(remarks);
   const result = key === "test" ? ackTest(domain, id, remarks) : ackNudge(liveRuntime(), domain, id, remarks);

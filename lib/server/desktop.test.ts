@@ -3,7 +3,7 @@ import type { AgentState, NudgeEvent, RosterAgent, Team } from "@/lib/types";
 import { createEngine } from "@/lib/engine/engine";
 import type { AckVia, Recorder } from "@/lib/engine/record";
 import { teamLines } from "@/lib/feed/teamLines";
-import { TEST_MAX_OPEN, ackNudge, ackTest, keyKind, openNudges, parseDomain, parseRemarks, resetTest, seedTest, testNudges } from "./desktop";
+import { RATE_MAX, RATE_MAX_ENTRIES, RATE_WINDOW_MS, TEST_MAX_OPEN, ackNudge, ackTest, keyKind, openNudges, parseDomain, parseRemarks, rateWait, resetRate, resetTest, seedTest, testNudges, tooMany } from "./desktop";
 
 const ORG: Team[] = [{ team: "Team Alpha", tl: "Rina Velasco", mgr: "Ava Santiago", lob: "PAP Intake" }];
 const AMARA = "u-amara", JOSH = "u-josh";
@@ -51,6 +51,56 @@ describe("keys and input", () => {
     expect(parseRemarks(" complex case ")).toBe("complex case");
     expect(parseRemarks("x".repeat(141))).toMatchObject({ status: 400 });
     expect(parseRemarks(42)).toMatchObject({ status: 400 });
+  });
+});
+
+describe("remarks the database could not save", () => {
+  it("turns control characters into spaces", () => {
+    const nul = String.fromCharCode(0);
+    expect(parseRemarks(`a${nul}b`)).toBe("a b");
+    expect(parseRemarks("line one\nline two")).toBe("line one line two");
+    expect(parseRemarks(`a${String.fromCharCode(0x7f)}b${String.fromCharCode(0x9f)}c`)).toBe("a b c");
+    expect(parseRemarks(nul)).toBeNull();
+    expect(parseRemarks("Señora, naïve ✓ 😀")).toBe("Señora, naïve ✓ 😀");
+  });
+});
+
+describe("the rate limit", () => {
+  afterEach(resetRate);
+  const use = (n: number, domain: string, now: number) => { for (let i = 0; i < n; i++) expect(rateWait("live", "list", domain, now)).toBe(0); };
+
+  it("holds one agent to the limit and lets them back in when the minute is over", () => {
+    use(RATE_MAX.list, "AH35246", 0);
+    expect(rateWait("live", "list", "AH35246", 0)).toBe(60);
+    expect(rateWait("live", "list", "AH35246", 45_500)).toBe(15);
+    expect(rateWait("live", "list", "AH35246", RATE_WINDOW_MS)).toBe(0);
+  });
+
+  it("does not hold up other agents, acknowledging or the test key", () => {
+    use(RATE_MAX.list, "AH35246", 0);
+    expect(rateWait("live", "list", "AG10001", 0)).toBe(0);
+    expect(rateWait("live", "ack", "AH35246", 0)).toBe(0);
+    expect(rateWait("test", "list", "AH35246", 0)).toBe(0);
+  });
+
+  it("lets 1,000 agents poll every 5 seconds for 10 minutes", () => {
+    let held = 0;
+    for (let s = 0; s < 600; s += 5) for (let i = 0; i < 1000; i++) if (rateWait("live", "list", `AH${10000 + i}`, s * 1000)) held++;
+    expect(held).toBe(0);
+  });
+
+  it("keeps a bounded number of counts, dropping the oldest", () => {
+    use(RATE_MAX.list, "AH35246", 0);
+    for (let i = 0; i < RATE_MAX_ENTRIES; i++) rateWait("live", "list", `ZZ${i}`, 1);
+    expect(rateWait("live", "list", "AH35246", 2)).toBe(0);
+  });
+
+  it("answers 429 with Retry-After", () => {
+    for (let i = 0; i < RATE_MAX.ack; i++) expect(tooMany("live", "ack", "AH35246")).toBeNull();
+    const res = tooMany("live", "ack", "AH35246")!;
+    expect(res.status).toBe(429);
+    expect(Number(res.headers.get("Retry-After"))).toBeGreaterThan(0);
+    expect(res.headers.get("Cache-Control")).toBe("no-store");
   });
 });
 
