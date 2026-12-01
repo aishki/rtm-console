@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { EnvError, awsCredentials, migrationLogin, parseDbEnv, parseEnv, parsePublicEnv } from "./env";
+import { EnvError, awsCredentials, idList, migrationLogin, parseDbEnv, parseEnv, parsePublicEnv } from "./env";
 
 const BASE = { APP_ENV: "development", PERSISTENCE_MODE: "memory" };
 const DB = { DB_HOST: "localhost", DB_NAME: "rtm_console", DB_USER: "rtm_app", DB_PASSWORD: "p@ss:word/1" };
@@ -110,6 +110,30 @@ describe("parseEnv", () => {
     expect(paths({ ...BASE, AWS_ACCESS_KEY_ID: "ASIAEXAMPLE", AWS_SECRET_ACCESS_KEY: secret })).toEqual(["AWS_SESSION_TOKEN"]);
     expect(paths({ ...BASE, AWS_ACCESS_KEY_ID: "ASIAEXAMPLE", AWS_SECRET_ACCESS_KEY: secret, AWS_SESSION_TOKEN: "token" })).toEqual([]);
     expect(paths({ ...BASE, AWS_ACCESS_KEY_ID: "AKIAEXAMPLE", AWS_SECRET_ACCESS_KEY: secret })).toEqual([]);
+  });
+});
+
+describe("CGSAuth sign-in settings", () => {
+  it("accepts a MongoDB connection string only", () => {
+    expect(paths({ ...BASE, MONGODB_URI_CGSAUTH: "not-a-uri" })).toEqual(["MONGODB_URI_CGSAUTH"]);
+    expect(paths({ ...BASE, MONGODB_URI_CGSAUTH: "" })).toEqual(["MONGODB_URI_CGSAUTH"]);
+    expect(paths({ ...BASE, MONGODB_URI_CGSAUTH: "mongodb+srv://u:p@h/db" })).toEqual([]);
+    expect(paths({ ...BASE, MONGODB_URI_CGSAUTH: "mongodb://u:p@h1,h2/db" })).toEqual([]);
+  });
+
+  it("reads the admin and senior lists, and keeps only well-formed Domain IDs", () => {
+    expect(paths({ ...BASE, RTM_ADMIN_IDS: "AG12345, ag54321", RTM_SENIOR_IDS: "AG11111" })).toEqual([]);
+    expect(idList("AG12345, ag54321,bad")).toEqual(new Set(["AG12345", "AG54321"]));
+    expect(idList(undefined)).toEqual(new Set());
+    expect(idList("")).toEqual(new Set());
+  });
+
+  it("allows a support link that is https: or mailto: only", () => {
+    expect(paths({ ...BASE, NEXT_PUBLIC_SUPPORT_URL: "javascript:alert(1)" })).toEqual(["NEXT_PUBLIC_SUPPORT_URL"]);
+    expect(paths({ ...BASE, NEXT_PUBLIC_SUPPORT_URL: "https://example.com/help" })).toEqual([]);
+    expect(paths({ ...BASE, NEXT_PUBLIC_SUPPORT_URL: "mailto:help@example.com" })).toEqual([]);
+    expect(paths({ NEXT_PUBLIC_SUPPORT_URL: "javascript:alert(1)" }, parsePublicEnv)).toEqual(["NEXT_PUBLIC_SUPPORT_URL"]);
+    expect(paths({ NEXT_PUBLIC_SUPPORT_URL: "mailto:help@example.com" }, parsePublicEnv)).toEqual([]);
   });
 });
 

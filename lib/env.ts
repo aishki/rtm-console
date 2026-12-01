@@ -27,6 +27,8 @@ const secret = (min: number) => text()
   .refine(v => !PLACEHOLDER.test(v.trim()), "is still a placeholder value");
 const flag = () => z.enum(["0", "1"], { error: 'must be "1" or "0"' });
 const int = (min: number, max: number) => z.coerce.number({ error: "must be a whole number" }).int("must be a whole number").min(min).max(max);
+const mongoUrl = () => text().regex(/^mongodb(\+srv)?:\/\//, "must start with mongodb:// or mongodb+srv://");
+const supportUrl = () => text().regex(/^(https:\/\/|mailto:)/, "must start with https:// or mailto:");
 const pgUrl = () => text().regex(/^postgres(ql)?:\/\//, "must start with postgres:// or postgresql://");
 
 function validZone(zone: string): boolean {
@@ -57,9 +59,16 @@ const fields = {
   NEXT_PUBLIC_FEED: text().optional(),
   NEXT_PUBLIC_VIEW_AS: flag().optional(),
   NEXT_PUBLIC_DEV_TOOLS: flag().optional(),
+  /** Where the sign-in page sends people who need help: an https:// page or a mailto: link. */
+  NEXT_PUBLIC_SUPPORT_URL: supportUrl().optional(),
 
   RTM_SITE_PASSWORD: secret(8).optional(),
   RTM_ADMIN_SECRET: secret(16).optional(),
+  /** The CGSAuth database, read to check Domain ID and password at sign-in. Unset = sign-in is unavailable. */
+  MONGODB_URI_CGSAUTH: mongoUrl().optional(),
+  /** Comma-separated Domain IDs that sign in as Admin and as Senior Manager. Malformed entries are ignored (see idList). */
+  RTM_ADMIN_IDS: text().optional(),
+  RTM_SENIOR_IDS: text().optional(),
   RTM_TIME_ZONE: text().refine(validZone, "is not a time zone (use an IANA name such as America/New_York)").default("America/New_York"),
 
   GENESYS_TOKEN: text().optional(),
@@ -181,9 +190,15 @@ export function migrationLogin<T extends DbEnv>(e: T): T {
   return e.DB_MIGRATE_USER && e.DB_MIGRATE_PASSWORD ? { ...e, DB_USER: e.DB_MIGRATE_USER, DB_PASSWORD: e.DB_MIGRATE_PASSWORD } : e;
 }
 
-const publicSchema = z.object({ NEXT_PUBLIC_FEED: fields.NEXT_PUBLIC_FEED, NEXT_PUBLIC_VIEW_AS: fields.NEXT_PUBLIC_VIEW_AS, NEXT_PUBLIC_DEV_TOOLS: fields.NEXT_PUBLIC_DEV_TOOLS });
+const publicSchema = z.object({ NEXT_PUBLIC_FEED: fields.NEXT_PUBLIC_FEED, NEXT_PUBLIC_VIEW_AS: fields.NEXT_PUBLIC_VIEW_AS, NEXT_PUBLIC_DEV_TOOLS: fields.NEXT_PUBLIC_DEV_TOOLS, NEXT_PUBLIC_SUPPORT_URL: fields.NEXT_PUBLIC_SUPPORT_URL });
 /** The settings built into the browser bundle, checked by next.config.ts at build time. */
 export const parsePublicEnv = (raw: Raw) => parseWith(publicSchema, raw, "build settings");
+
+/** A comma-separated list of Domain IDs as a set: trimmed, upper-cased, and only entries of the form AG12345 kept. */
+export function idList(raw?: string): Set<string> {
+  const ids = (raw ?? "").split(",").map(s => s.trim().toUpperCase()).filter(s => /^[A-Z]{2}\d{5}$/.test(s));
+  return new Set(ids);
+}
 
 let cached: Env | undefined;
 /** This process's settings, checked on first use. */
