@@ -98,7 +98,7 @@ export interface SessionRow {
 }
 
 // Every audited change takes `by`: who made it (a uid; null for an Admin or Senior Leader, who
-// have no person) and as what role. It becomes audit_event.actor_id and actor_role.
+// have no person) and as what role. It becomes audit_event.actor_id, actor_role and actor_domain_id.
 
 export interface Store {
   readonly kind: "memory" | "postgres";

@@ -6,7 +6,7 @@ import { canViewAs } from "@/lib/server/session";
 /**
  * A presenter's cue on the demo floor: { action: "next" | "reset" }. "next" moves the cue agent to their
  * next Overbreak strike (nudge, team lead, operations and an incident); "reset" picks a fresh cue agent.
- * Admin, or any view while "View as" is on; in an agent's view the cue moves that agent. Only while the
+ * An Admin, including one viewing as another role while "View as" is on; in an agent's view the cue moves that agent. Only while the
  * demo floor is on and warmed.
  */
 export async function POST(req: Request) {
