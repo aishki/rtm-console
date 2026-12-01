@@ -1,6 +1,6 @@
 import type { QueueMapRow } from "@/lib/import/queueMap";
 import type { OrgId } from "@/lib/orgs";
-import type { FloorSource, Incident, Instance, InvAction, OrgPerson, Place, Role, Rule, RuleId, RuleOverride, Team, View } from "@/lib/types";
+import type { Actor, FloorSource, Incident, Instance, InvAction, OrgPerson, Place, Role, Rule, RuleId, RuleOverride, Team } from "@/lib/types";
 import type { IncidentSeq } from "@/lib/engine/escalation";
 import type { AckVia, SavedFloor } from "@/lib/engine/record";
 
@@ -103,17 +103,17 @@ export interface Store {
   /** The rules at their current versions, in the console's order, each with its current overrides. */
   loadRules(): Promise<Rule[]>;
   /** A rule's settings changed. Saved shortly after, as a new version; edits in quick succession become one. */
-  ruleChanged(rule: Rule, by?: View | null): void;
+  ruleChanged(rule: Rule, by?: Actor | null): void;
   /**
    * A rule's override for one Tower, Sub-Tower or LOB changed. Saved shortly after, as a new version;
    * edits in quick succession become one. An override with no settings left removes it.
    */
-  overrideChanged(ruleId: RuleId, override: RuleOverride, by?: View | null): void;
+  overrideChanged(ruleId: RuleId, override: RuleOverride, by?: Actor | null): void;
 
   /** Everything else the app needs at start-up. */
   loadBoot(): Promise<Omit<BootData, "rules">>;
   /** Replace the whole queue map. Resolves once it is kept, so the upload can say so. */
-  saveQueueMap(rows: QueueMapRow[], by: View | null): Promise<void>;
+  saveQueueMap(rows: QueueMapRow[], by: Actor | null): Promise<void>;
   /** An org's roster or reporting lines changed. Saved shortly after; only the latest per org is written. */
   rosterChanged(org: OrgId, roster: RosterNames): void;
   /** A browser registered for desktop alerts, or moved to another person. */
@@ -125,7 +125,7 @@ export interface Store {
   /** The floor now shows this org. */
   activeOrgChanged(org: OrgId): void;
   /** Someone switched the floor between orgs or to and from the simulator: an audit entry. */
-  feedSwitched(from: FloorChoice, to: FloorChoice, by: View | null, at: Date): void;
+  feedSwitched(from: FloorChoice, to: FloorChoice, by: Actor | null, at: Date): void;
 
   // A Genesys org's floor. `date` is the floor date (Eastern, YYYY-MM-DD) a record belongs to.
   /** The org's floor is on `date`: its shift starts, and the one before ends. */
@@ -133,11 +133,11 @@ export interface Store {
   /** A call-out was raised, with the strike it counted and the incident it opened. */
   instanceFired(org: OrgId, date: string, rec: Instance, x: FiredInfo): void;
   /** Call-outs were acknowledged. Acknowledge all also leaves an audit entry. */
-  instancesAcked(ns: number[], by: View | null, via: AckVia, at: Date): void;
+  instancesAcked(ns: number[], by: Actor | null, via: AckVia, at: Date): void;
   /** The agent attached a reason to a call-out. */
   instanceCommented(n: number, text: string, at: Date): void;
   /** An investigation moved, with an audit entry. */
-  incidentMoved(i: Incident, action: InvAction, by: View | null, at: Date): void;
+  incidentMoved(i: Incident, action: InvAction, by: Actor | null, at: Date): void;
   /** The queue and system rules in breach changed (firedKeys() in lib/engine/record.ts). */
   floorFiredChanged(org: OrgId, date: string, keys: string[]): void;
   /** A desktop alert went to a browser. These gather and are written a few at a time. */

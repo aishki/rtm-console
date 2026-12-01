@@ -1,4 +1,4 @@
-import type { Agent, AgentStateEvent, AgentStats, Incident, Instance, InvAction, Place, Queue, QueueCounts, ReplayMeta, Roster, Route, Rule, RuleId, Severity, View } from "@/lib/types";
+import type { Actor, Agent, AgentStateEvent, AgentStats, Incident, Instance, InvAction, Place, Queue, QueueCounts, ReplayMeta, Roster, Route, Rule, RuleId, Severity } from "@/lib/types";
 import type { QueueMapRow } from "@/lib/import/queueMap";
 import { queueKey, rollUp } from "@/lib/queueStats";
 import type { FeedHandlers } from "@/lib/feed/FeedSource";
@@ -321,14 +321,14 @@ export function createEngine(hooks: EngineHooks = {}, opts: EngineOptions = {}) 
       }
     },
     /** Acknowledge one call-out. `by` is who did it, and as what role. */
-    ack(n: number, by: View | null = null, via: AckVia = "console"): Instance | null {
+    ack(n: number, by: Actor | null = null, via: AckVia = "console"): Instance | null {
       const r = find(n);
       if (!r) return null;
       if (r.status === "open") { markAck(r); opts.record?.acked([r], by, via); }
       return r;
     },
     /** Acknowledge every open instance in the viewer's span. Returns the count. */
-    ackAll(v: View): number {
+    ackAll(v: Actor): number {
       const done: Instance[] = [];
       for (const r of scopeLedger(S, v, S.ledger)) if (r.status === "open") { markAck(r); done.push(r); }
       if (done.length) opts.record?.acked(done, v, "ack_all");
@@ -349,7 +349,7 @@ export function createEngine(hooks: EngineHooks = {}, opts: EngineOptions = {}) 
      * disposition is recorded. `value` is the disposition for "record", the notes for "note" and the
      * closing note for "close". A step that does not fit the status changes nothing.
      */
-    invAction(inc: string, action: InvAction, value?: string, by: View | null = null): Incident | null {
+    invAction(inc: string, action: InvAction, value?: string, by: Actor | null = null): Incident | null {
       const i = S.incidents.find(x => x.inc === inc);
       if (!i) return null;
       const text = (value ?? "").trim().slice(0, NOTE_MAX);

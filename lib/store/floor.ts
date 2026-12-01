@@ -6,7 +6,7 @@ import type { AckVia, SavedFloor } from "@/lib/engine/record";
 import { defaultRules } from "@/lib/engine/rules";
 import { FLOOR_TIME_ZONE, floorSeconds } from "@/lib/floorTime";
 import type { OrgId } from "@/lib/orgs";
-import type { Incident, Instance, InvAction, Place, Role, RuleId, Severity, Stage, View } from "@/lib/types";
+import type { Actor, Incident, Instance, InvAction, Place, Role, RuleId, Severity, Stage } from "@/lib/types";
 import type { FiredInfo, NotificationSent } from "./store";
 
 // Phase 2: a Genesys floor's shifts, call-outs, incidents, strikes and desktop-alert deliveries,
@@ -108,9 +108,9 @@ export async function writeFired(tx: Transaction<DB>, org: OrgId, date: string, 
 }
 
 /** audit_event's actor columns for `by`. actor_id has no foreign key, so it keeps a uid that has no person row. */
-export const actor = (by: View | null | undefined) => ({ actor_id: by?.who ?? null, actor_role: by?.role ?? null });
+export const actor = (by: Actor | null | undefined) => ({ actor_id: by?.who ?? null, actor_role: by?.role ?? null, actor_domain_id: by?.domainId ?? null });
 
-export async function writeAcked(tx: Transaction<DB>, ns: number[], by: View | null, via: AckVia, at: Date): Promise<void> {
+export async function writeAcked(tx: Transaction<DB>, ns: number[], by: Actor | null, via: AckVia, at: Date): Promise<void> {
   const done = await tx.updateTable("monitoring_instance")
     .set({ status: "acked", acknowledged_at: at, acknowledged_by: personOrNull(by?.who), ack_via: via, updated_at: sql`now()` })
     .where("instance_id", "in", ns.map(String)).where("status", "=", "open").returning("instance_id").execute();
@@ -125,7 +125,7 @@ export async function writeComment(tx: Transaction<DB>, n: number, text: string,
   await tx.updateTable("monitoring_instance").set({ agent_comment: text, agent_comment_at: at, updated_at: sql`now()` }).where("instance_id", "=", String(n)).execute();
 }
 
-export async function writeIncidentMove(tx: Transaction<DB>, i: Incident, action: InvAction, by: View | null, at: Date): Promise<void> {
+export async function writeIncidentMove(tx: Transaction<DB>, i: Incident, action: InvAction, by: Actor | null, at: Date): Promise<void> {
   const was = await tx.selectFrom("incident_log").select(["status", "disposition", "owner_id", "owner_role", "comments", "resolution"])
     .where("incident_number", "=", i.inc).forUpdate().executeTakeFirst();
   if (!was) return; // opened before the floor was saved

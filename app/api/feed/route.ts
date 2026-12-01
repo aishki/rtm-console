@@ -1,5 +1,5 @@
 import { isOrgId } from "@/lib/orgs";
-import { authorizeFor, deny, readJson } from "@/lib/server/guard";
+import { actorOf, authorizeFor, deny, readJson } from "@/lib/server/guard";
 import { setFloorSource } from "@/lib/server/runtime";
 import { usesRealNames } from "@/lib/server/snapshot";
 import { cueAgentName } from "@/lib/server/demo";
@@ -15,6 +15,6 @@ export async function POST(req: Request) {
   const { source, org } = await readJson(req);
   if (source !== "gencloud" && source !== "sim" && source !== "demo") return deny(400, "Unknown data source.");
   if (org !== undefined && (source !== "gencloud" || !isOrgId(org))) return deny(400, "Unknown org.");
-  const rt = setFloorSource(source, org, ctx.view);
+  const rt = setFloorSource(source, org, actorOf(ctx));
   return Response.json({ feed: rt.feed.kind, genesysOrg: rt.genesysOrg ?? null, realNames: usesRealNames(rt), cueAgent: cueAgentName(rt) });
 }

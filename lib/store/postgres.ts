@@ -6,7 +6,7 @@ import { domainIdOf } from "@/lib/engine/format";
 import type { QueueMapRow } from "@/lib/import/queueMap";
 import { ORGS, type OrgId, isOrgId } from "@/lib/orgs";
 import { queueKey } from "@/lib/queueStats";
-import type { Incident, Instance, InvAction, Place, Role, Rule, RuleId, RuleOverride, View } from "@/lib/types";
+import type { Actor, Incident, Instance, InvAction, Place, Role, Rule, RuleId, RuleOverride } from "@/lib/types";
 import type { AckVia } from "@/lib/engine/record";
 import { floorDate, floorMidnight } from "@/lib/floorTime";
 import { loadActiveOrg } from "@/lib/server/tokenStore";
@@ -26,26 +26,26 @@ type Settings = Pick<Rule, "thr" | "unit" | "sev" | "route" | "on">;
 
 /** A write waiting in the queue. Each is written in its own transaction, in the order they happened. */
 type Pending =
-  | { kind: "rule"; ruleId: RuleId; by: View | null; settings: Settings }
-  | { kind: "override"; ruleId: RuleId; by: View | null; override: RuleOverride }
+  | { kind: "rule"; ruleId: RuleId; by: Actor | null; settings: Settings }
+  | { kind: "override"; ruleId: RuleId; by: Actor | null; override: RuleOverride }
   | { kind: "roster"; org: OrgId; roster: RosterNames }
   | { kind: "sub"; s: SavedSubscription }
   | { kind: "unsub"; endpoint: string }
   | { kind: "delivered"; endpoints: Set<string> }
   | { kind: "org"; org: OrgId }
-  | { kind: "feed"; from: FloorChoice; to: FloorChoice; by: View | null; at: Date }
+  | { kind: "feed"; from: FloorChoice; to: FloorChoice; by: Actor | null; at: Date }
   | { kind: "shift"; org: OrgId; date: string }
   | { kind: "fired"; org: OrgId; date: string; rec: Instance; x: FiredInfo }
-  | { kind: "acked"; ns: number[]; by: View | null; via: AckVia; at: Date }
+  | { kind: "acked"; ns: number[]; by: Actor | null; via: AckVia; at: Date }
   | { kind: "comment"; n: number; text: string; at: Date }
-  | { kind: "incident"; i: Incident; action: InvAction; by: View | null; at: Date }
+  | { kind: "incident"; i: Incident; action: InvAction; by: Actor | null; at: Date }
   | { kind: "floorFired"; org: OrgId; date: string; keys: string[] }
   | { kind: "notes"; rows: NotificationSent[] }
   | { kind: "events"; rows: SourceEvent[] }
   | { kind: "clearEvents"; since: Date };
 
 /** The same person in the same role: edits by one actor fold together. */
-const sameActor = (a: View | null, b: View | null) => a?.who === b?.who && a?.role === b?.role;
+const sameActor = (a: Actor | null, b: Actor | null) => a?.who === b?.who && a?.role === b?.role && (a?.domainId ?? null) === (b?.domainId ?? null);
 const settingsOf = (r: Rule): Settings => ({ thr: r.thr, unit: r.unit, sev: r.sev, route: r.route, on: r.on });
 const chunks = <T>(xs: T[]): T[][] => Array.from({ length: Math.ceil(xs.length / CHUNK) }, (_, i) => xs.slice(i * CHUNK, (i + 1) * CHUNK));
 const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
@@ -173,7 +173,7 @@ async function lobIds(tx: Transaction<DB>, rows: QueueMapRow[]): Promise<Map<str
   return out;
 }
 
-async function writeQueueMap(tx: Transaction<DB>, rows: QueueMapRow[], by: View | null, action: string): Promise<void> {
+async function writeQueueMap(tx: Transaction<DB>, rows: QueueMapRow[], by: Actor | null, action: string): Promise<void> {
   const before = await tx.selectFrom("queue_lob_map").select(sql<string>`count(*)`.as("n")).executeTakeFirstOrThrow();
   const ids = await lobIds(tx, rows);
   await tx.deleteFrom("queue_lob_map").execute();

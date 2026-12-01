@@ -154,6 +154,16 @@ describe.skipIf(!url)("PostgreSQL: migrations and the store", () => {
     ]);
   });
 
+  it("records the signed-in Domain ID beside the role and person the change was made as", async () => {
+    const store = postgresStore(db, { foldMs: 20, importDir: null });
+    await db.insertInto("person").values({ person_id: "tl1", org_id: "commercial", name: "Team Lead One" }).execute();
+    const acw = (await store.loadRules()).find(r => r.id === "acw")!;
+    acw.thr += 7; store.ruleChanged(acw, { role: "tl", who: "tl1", domainId: "AG99999" });
+    await store.flush();
+    const row = await db.selectFrom("audit_event").select(["actor_id", "actor_role", "actor_domain_id"]).where("action", "=", "rule.change").where("target_id", "=", "acw").orderBy("audit_id", "desc").executeTakeFirstOrThrow();
+    expect(row).toEqual({ actor_id: "tl1", actor_role: "tl", actor_domain_id: "AG99999" });
+  });
+
   // ---- Phase 1: the queue map, people, queues, subscriptions and the org on screen ----
 
   const MAP: QueueMapRow[] = [

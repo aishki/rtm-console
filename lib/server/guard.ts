@@ -1,4 +1,4 @@
-import type { Perms, View } from "@/lib/types";
+import type { Actor, Perms, View } from "@/lib/types";
 import type { EngineState } from "@/lib/engine/escalation";
 import { PERMS, resolveView } from "@/lib/engine/scope";
 import { type Runtime, floorSource, runtimeFor } from "./runtime";
@@ -6,6 +6,9 @@ import { NO_ACCESS_TEXT, STARTING_TEXT } from "./auth/sessions";
 import { type Me, type Session, readSession } from "./session";
 
 export interface Ctx { sid: string; me: Me; view: View; perms: Perms; rt: Runtime; S: EngineState }
+
+/** The signed-in person as the audit trail names them: the view they act as, plus their own Domain ID. */
+export const actorOf = (ctx: Ctx): Actor => ({ ...ctx.view, domainId: ctx.me.domainId });
 
 export const deny = (status: number, error: string): Response => Response.json({ error }, { status });
 

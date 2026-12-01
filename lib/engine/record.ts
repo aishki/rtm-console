@@ -1,4 +1,4 @@
-import type { Incident, Instance, InvAction, Place, RuleId, View } from "@/lib/types";
+import type { Actor, Incident, Instance, InvAction, Place, RuleId } from "@/lib/types";
 
 // What the engine tells whoever keeps its records (the store, for a Genesys floor). The engine
 // calls these as things happen and never waits on them; a floor without a recorder keeps nothing.
@@ -13,11 +13,11 @@ export interface Recorder {
    */
   fired(rec: Instance, x: { thr: number; overrideAt: Place | null; incident: Incident | null }): void;
   /** Call-outs were acknowledged by `by`: who and as what role (null when nobody is known). */
-  acked(recs: Instance[], by: View | null, via: AckVia): void;
+  acked(recs: Instance[], by: Actor | null, via: AckVia): void;
   /** The agent attached a reason. */
   commented(rec: Instance): void;
   /** An investigation moved: started, sent back to Open, a disposition recorded, or closed. */
-  incidentMoved(i: Incident, action: InvAction, by: View | null): void;
+  incidentMoved(i: Incident, action: InvAction, by: Actor | null): void;
   /** The queue and system rules in breach changed (see firedKeys). */
   floorFired(keys: string[]): void;
 }

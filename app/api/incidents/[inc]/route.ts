@@ -1,4 +1,4 @@
-import { authorizeFor, deny, readJson } from "@/lib/server/guard";
+import { actorOf, authorizeFor, deny, readJson } from "@/lib/server/guard";
 import { DISPOSITIONS, NOTE_MAX, PENDING_DISPOSITION, canClose } from "@/lib/engine/rules";
 import { scopeIncidents } from "@/lib/engine/scope";
 
@@ -35,7 +35,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ inc: st
   } else return deny(400, "Unknown action.");
   if (typeof body.text === "string" && body.text.length > NOTE_MAX) return deny(400, `Keep notes under ${NOTE_MAX} characters.`);
   const value = body.action === "record" ? body.disposition : body.text;
-  ctx.rt.engine.invAction(inc, body.action, typeof value === "string" ? value : undefined, ctx.view);
+  ctx.rt.engine.invAction(inc, body.action, typeof value === "string" ? value : undefined, actorOf(ctx));
   ctx.rt.publish();
   return Response.json({ incident });
 }
