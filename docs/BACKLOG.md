@@ -99,7 +99,7 @@ Settled and taken off this list: the database (PostgreSQL), the org structure (G
 - **To rebuild the guides:** `python docs/build_pdf.py` for the simulation guide, `python docs/build_pdf.py backend` for the backend guide (run from Bash; needs Chrome or Edge, and `pip install pypdf`). Edit `docs/src/*.html`, not the PDFs.
 - **Every gap or planned integration** goes in this backlog and in the backend guide's Known gaps.
 - **To re-sync the design system:** `node tools/design-system/build.mjs` then `node tools/design-system/gen.mjs`; the output lands in the ignored `.design-system/` folder and is published to the artifact from there. The sample data in `tools/design-system/demo.ts` is invented and must stay that way.
-- **Local dev:** `npm run dev`, with `.env.local` copied from `.env.example` (`NEXT_PUBLIC_FEED=sim`, `NEXT_PUBLIC_VIEW_AS=1`).
+- **Local dev:** `npm run dev`, with `.env.local` copied from `.env.example` (`NEXT_PUBLIC_VIEW_AS=1`; without tokens a listed Admin chooses the Simulator).
 
 ## 8. Done
 
