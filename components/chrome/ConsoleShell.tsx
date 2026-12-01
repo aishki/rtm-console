@@ -1,7 +1,7 @@
 "use client";
 
 import { usePathname, useRouter } from "next/navigation";
-import { type ReactNode, useEffect } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import { DEV_TOOLS } from "@/lib/client/devSettings";
 import { usePerms } from "@/lib/client/hooks";
 import { connect, disconnect, useConsole } from "@/lib/client/store";
@@ -40,12 +40,15 @@ function Footer() {
  * (a shared PC needs the next person to get in); while the floor is starting the store tries again every 15 seconds.
  */
 function DeniedPage({ kind }: { kind: DeniedKind }) {
+  const [leaving, setLeaving] = useState(false);
   return (
     <main className="flex min-h-dvh flex-col items-center justify-center gap-6 bg-page px-4 text-center text-ink">
       <CarelonLogo height={22} />
       <div className="panel flex w-full max-w-[480px] flex-col items-center gap-5 px-7 py-8">
         <p role="alert" className="m-0 text-base leading-normal text-strong">{DENIED_TEXT[kind]}</p>
-        {kind === "no-access" && <PurpleButton onClick={() => void signOut()}>Sign out</PurpleButton>}
+        {kind === "no-access" && (
+          <PurpleButton disabled={leaving} onClick={() => { setLeaving(true); void signOut(); }}>{leaving ? "Signing out…" : "Sign out"}</PurpleButton>
+        )}
       </div>
     </main>
   );

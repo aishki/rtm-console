@@ -130,6 +130,11 @@ describe("signIn", () => {
     expect(r.status === 200 && r.next).toBe("/console");
   });
 
+  it("sends people with no page asked for to their role's first tab", async () => {
+    const r = await signIn(deps(), { domainId: ID, password: PASSWORD }, meta);
+    expect(r.status === 200 && r.next).toBe("/my-view");
+  });
+
   it("answers 401 with the wrong-password text", async () => {
     expect(await signIn(deps(), { domainId: ID, password: "nope" }, meta)).toEqual({ status: 401, error: WRONG });
   });

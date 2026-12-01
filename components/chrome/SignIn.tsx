@@ -6,7 +6,8 @@ import { DOMAIN_ID_LENGTH } from "@/lib/client/signIn";
 import { BitsLogo, CarelonLogo, RtmMark } from "@/components/ui/LogoLockup";
 import { DomainIdBoxes } from "./DomainIdBoxes";
 
-// A wrong password turns the field red; other refusals (locked, temporary password, unavailable) only show their text.
+// An unknown Domain ID turns the boxes red and a wrong password the field; other refusals (locked, temporary password, unavailable) only show their text.
+const UNKNOWN = 404;
 const WRONG_PASSWORD = 401;
 
 /** The pill button of the design: purple, pale lavender while it cannot be pressed. */
@@ -14,7 +15,7 @@ function SubmitButton({ disabled, children }: { disabled: boolean; children: Rea
   return (
     <button
       type="submit" disabled={disabled}
-      className="h-11 w-full rounded-pill bg-purple text-[15px] font-semibold text-white transition-colors duration-200 ease-standard enabled:hover:bg-purple-hover enabled:active:bg-purple-900 disabled:cursor-not-allowed disabled:bg-primary-600"
+      className="h-11 w-full rounded-pill bg-purple text-[15px] font-semibold text-white transition-colors duration-200 ease-standard enabled:hover:bg-purple-hover enabled:active:bg-purple-900 disabled:cursor-not-allowed disabled:bg-primary-500"
     >
       {children}
     </button>
@@ -101,6 +102,8 @@ export function SignIn({ next, supportUrl }: { next?: string; supportUrl?: strin
 
   // Each step starts with its own field focused (Change brings the filled boxes back).
   useEffect(() => { (step === 1 ? idRef : pwRef).current?.focus(); }, [step]);
+  // After a refusal, back to the field to fix (it was disabled or read-only while the request ran).
+  useEffect(() => { if (!busy && error) (step === 1 ? idRef : pwRef).current?.focus(); }, [busy, error, step]);
 
   async function check(e: FormEvent) {
     e.preventDefault();
@@ -109,7 +112,7 @@ export function SignIn({ next, supportUrl }: { next?: string; supportUrl?: strin
     setError(null);
     const r = await checkDomainId(domainId);
     setBusy(false);
-    if (!r.ok) { setError({ status: r.status, text: r.error }); idRef.current?.focus(); return; }
+    if (!r.ok) { setError({ status: r.status, text: r.error }); return; }
     setDomainId(r.domainId);
     setInitials(r.initials);
     setPassword("");
@@ -126,7 +129,6 @@ export function SignIn({ next, supportUrl }: { next?: string; supportUrl?: strin
     setBusy(false);
     setError({ status: r.status, text: r.error });
     setPassword("");
-    pwRef.current?.focus();
   }
 
   const change = () => { setError(null); setPassword(""); setShow(false); setStep(1); };
@@ -148,7 +150,7 @@ export function SignIn({ next, supportUrl }: { next?: string; supportUrl?: strin
           {step === 1 ? (
             <form onSubmit={check} noValidate className="flex flex-col gap-6">
               <DomainIdBoxes
-                inputRef={idRef} value={domainId}
+                inputRef={idRef} value={domainId} disabled={busy} invalid={error?.status === UNKNOWN}
                 onChange={v => { setDomainId(v); setError(null); }}
                 error={error?.text}
               />
@@ -187,7 +189,8 @@ export function SignIn({ next, supportUrl }: { next?: string; supportUrl?: strin
                     {show ? "Hide" : "Show"}
                   </button>
                 </div>
-                {caps && <p id={`${pwId}-caps`} aria-live="polite" className="m-0 text-xs text-warning-text">Caps Lock is on.</p>}
+                {/* Always mounted, so screen readers announce the change; takes no room while Caps Lock is off. */}
+                <p id={`${pwId}-caps`} aria-live="polite" className={caps ? "m-0 text-xs text-warning-text" : "sr-only"}>{caps ? "Caps Lock is on." : ""}</p>
                 {error && <p id={`${pwId}-error`} role="alert" className="m-0 text-xs leading-normal text-error-text">{error.text}</p>}
               </div>
               <SubmitButton disabled={busy || !password}>{busy ? "Signing in…" : "Sign in"}</SubmitButton>

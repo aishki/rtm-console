@@ -15,7 +15,7 @@ export function safeNext(next: unknown): string {
 }
 
 /** After sign-in: the page asked for, else the first tab the role has (an agent's is My View). */
-export function landingFor(next: string | undefined, role: Role): string {
-  if (next !== undefined) return safeNext(next);
+export function landingFor(next: unknown, role: Role): string {
+  if (typeof next === "string") return safeNext(next);
   return TABS.find(t => t.id === PERMS[role].tabs[0])?.href ?? "/console";
 }

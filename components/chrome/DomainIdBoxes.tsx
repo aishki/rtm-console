@@ -12,11 +12,13 @@ const HINT = "Your Domain ID is on your CGS badge, e.g. AG12345.";
  * next box, Backspace empties the previous one, and a paste fills them all (trimmed and upper-cased). The caret is
  * kept at the end, so the box being typed into is always the next empty one.
  */
-export function DomainIdBoxes({ value, onChange, error, disabled, inputRef }: {
+export function DomainIdBoxes({ value, onChange, error, invalid = false, disabled, inputRef }: {
   value: string;
   onChange: (value: string) => void;
-  /** Shown in red under the boxes, which turn red too; replaces the hint. */
+  /** A refusal to show in place of the hint (rate-limited, unavailable, unknown). */
   error?: string;
+  /** The Domain ID itself was refused (unknown): the boxes and the message turn red. */
+  invalid?: boolean;
   disabled?: boolean;
   inputRef?: Ref<HTMLInputElement>;
 }) {
@@ -41,7 +43,7 @@ export function DomainIdBoxes({ value, onChange, error, disabled, inputRef }: {
           {Array.from({ length: DOMAIN_ID_LENGTH }, (_, i) => {
             const ch = value[i];
             const isActive = focused && !disabled && i === active;
-            const border = error ? "border border-error" : isActive ? "border-2 border-purple" : ch ? "border border-primary-500" : "border border-neutral-300";
+            const border = invalid ? "border border-error" : isActive ? "border-2 border-purple" : ch ? "border border-primary-500" : "border border-neutral-300";
             return (
               <span
                 key={i}
@@ -57,7 +59,7 @@ export function DomainIdBoxes({ value, onChange, error, disabled, inputRef }: {
         <input
           ref={inputRef} id={id} name="username" type="text" inputMode="text" autoComplete="username" autoCapitalize="characters"
           autoCorrect="off" spellCheck={false} maxLength={DOMAIN_ID_LENGTH} aria-label="Domain ID" disabled={disabled}
-          aria-invalid={!!error} aria-describedby={`${id}-hint`}
+          aria-invalid={invalid} aria-describedby={`${id}-hint`}
           value={value}
           onChange={e => onChange(domainIdChars(e.target.value))}
           onPaste={paste}
@@ -68,7 +70,7 @@ export function DomainIdBoxes({ value, onChange, error, disabled, inputRef }: {
         />
       </div>
       {error
-        ? <p id={`${id}-hint`} role="alert" className="m-0 text-xs leading-normal text-error-text">{error}</p>
+        ? <p id={`${id}-hint`} role="alert" className={`m-0 leading-normal ${invalid ? "text-xs text-error-text" : "text-[11px] text-subtle"}`}>{error}</p>
         : <p id={`${id}-hint`} aria-live="polite" className={`m-0 text-[11px] leading-normal ${good ? "text-success-text" : "text-subtle"}`}>{good ? "Looks good." : HINT}</p>}
     </div>
   );

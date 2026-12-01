@@ -1,7 +1,7 @@
 import type { Floor } from "@/lib/engine/scope";
 import { floorReady, identify } from "@/lib/engine/identity";
 import type { SessionRow, Store } from "@/lib/store/store";
-import { safeNext } from "../next";
+import { landingFor } from "../next";
 import type { CgsAuth } from "./cgsauth";
 import { normalizeDomainId } from "./domainId";
 import { limiter } from "./limits";
@@ -152,7 +152,7 @@ export async function signIn(
     await deps.store.createSession(session);
     limits.login.clear(key);
     limits.loginId.clear(domainId);
-    return { status: 200, next: safeNext(body.next), session, cookie };
+    return { status: 200, next: landingFor(body.next, id.role), session, cookie };
   } catch (e) {
     return unavailable("login", e);
   }
