@@ -37,7 +37,7 @@ Three things were missing to go live. One is built; this document is the brief f
 | --- | --- | --- | --- |
 | 1 | **A live data feed** | Connect to Genesys Cloud ("Gencloud") so real agent statuses arrive as they happen | **Built (v1)** for one org at a time, on a pasted supervisor token |
 | 2 | **A database** | Save rules, call-outs and incidents so they survive a restart and can be reported on | Designed (20 tables), not built. Build plan in the Backend Implementation Guide |
-| 3 | **Real identities** | Link everything by ID instead of by name, and take the signed-in user from SSO | Not built |
+| 3 | **Real identities** | Link everything by ID instead of by name, and take the signed-in user from a real sign-in | **Built**: agents and incidents are keyed by Genesys user ID, and people sign in with their CGSAuth Domain ID and password (branch `feat/cgsauth-sign-in`; no SSO) |
 
 > [!IMPORTANT]
 > **The short answer on the database:** the data is relational. Orgs have queues, queues have agents, agents generate call-outs, call-outs roll up into incidents, and every screen filters and counts across those links. **We chose PostgreSQL.** MongoDB could work, but it would mean doing by hand what a relational database does for free. The reasoning is in [Section 7](#7-choosing-the-database).

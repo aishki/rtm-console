@@ -85,7 +85,7 @@ Settled and taken off this list: the database (PostgreSQL), the org structure (G
 - **Item 24:** click through rule overrides in a browser, now that the queue map exists.
 - **Item 7:** the incident-report form, with reassigning an incident's owner (item 27).
 - **Sign-in (branch `feat/cgsauth-sign-in`), before it merges:** regenerate `lib/db/schema.ts`, run both migrations up, down and up and the PostgreSQL integration suite on a real database, and sign in once in a browser with a real account.
-- **Deploying sign-in:** run both migrations (`1794190000000_sign_in`, `1794190000001_push_signed_in`; the second deletes saved desktop-alert subscriptions, so each browser registers again). Set `MONGODB_URI_CGSAUTH` (the production CGSAuth, `mongodb+srv` or `tls=true`), `RTM_ADMIN_IDS` and `RTM_SENIOR_IDS`, and optionally `NEXT_PUBLIC_SUPPORT_URL`. Remove `RTM_SITE_PASSWORD`. Open egress from CGSPH to Atlas. Leave `NEXT_PUBLIC_VIEW_AS` off.
+- **Deploying sign-in:** run both migrations (`1794190000000_sign_in`, `1794190000001_push_signed_in`; the second deletes saved desktop-alert subscriptions, so each browser registers again). Set `MONGODB_URI_CGSAUTH` (the production CGSAuth, `mongodb+srv` or `tls=true`), `RTM_ADMIN_IDS` and `RTM_SENIOR_IDS`, and optionally `NEXT_PUBLIC_SUPPORT_URL`. Remove `RTM_SITE_PASSWORD`. Open egress from CGSPH to Atlas. Leave `NEXT_PUBLIC_VIEW_AS` off. Serve staging and production over HTTPS only (nginx in front): outside development and test the session cookie is always `Secure`, so over plain HTTP the browser drops it and nobody stays signed in.
 - **After sign-in:** CSRF protection beyond SameSite=Lax, and a screen for the Admin and Senior lists.
 
 ## 7. Things to remember

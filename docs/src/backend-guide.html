@@ -760,7 +760,7 @@ DB_CA_CERT=&lt;path to the RDS bundle&gt;
 MONGODB_URI_CGSAUTH=&lt;the production CGSAuth address, mongodb+srv or tls=true&gt;
 RTM_ADMIN_IDS=&lt;Domain IDs, comma-separated&gt;
 RTM_SENIOR_IDS=&lt;Domain IDs, comma-separated&gt;</pre>
-  Sign-in also needs: <code>RTM_SITE_PASSWORD</code> removed, <code>NEXT_PUBLIC_VIEW_AS</code> off, optionally <code>NEXT_PUBLIC_SUPPORT_URL</code>, and the server allowed to reach Atlas. It adds two migrations, <code>1794190000000_sign_in</code> (<code>app_session</code> and <code>audit_event.actor_domain_id</code>) and <code>1794190000001_push_signed_in</code> (deletes the saved desktop-alert subscriptions, so each browser registers again after signing in).
+  Sign-in also needs: the site served over HTTPS only, on staging as on production (outside development and test the session cookie is always <code>Secure</code>, so over plain HTTP the browser drops it and nobody stays signed in), <code>RTM_SITE_PASSWORD</code> removed, <code>NEXT_PUBLIC_VIEW_AS</code> off, optionally <code>NEXT_PUBLIC_SUPPORT_URL</code>, and the server allowed to reach Atlas. It adds two migrations, <code>1794190000000_sign_in</code> (<code>app_session</code> and <code>audit_event.actor_domain_id</code>) and <code>1794190000001_push_signed_in</code> (deletes the saved desktop-alert subscriptions, so each browser registers again after signing in).
   Before the first deployment, <code>npm run db:status</code> checks the settings and the connection without changing anything: it lists the migrations not yet run.</li>
   <li><b>Exit code 0:</b> restart the console onto the new build:
 <pre>&lt;stop the app&gt;
