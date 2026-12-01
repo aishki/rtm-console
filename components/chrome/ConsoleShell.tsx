@@ -105,7 +105,7 @@ export function ConsoleShell({ children }: { children: ReactNode }) {
   const fallback = perms && !allowed ? TABS.find(t => t.id === perms.tabs[0])?.href : undefined;
   useEffect(() => { if (fallback) router.replace(fallback); }, [fallback, router]);
 
-  if (status === "no-access" || status === "starting") return <DeniedPage kind={status} />;
+  if (status === "no-access" || status === "starting" || status === "not-connected") return <DeniedPage kind={status} />;
 
   return (
     <div className="flex min-h-screen flex-col bg-page text-sm text-ink">

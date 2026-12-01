@@ -415,9 +415,11 @@ export function dropPrivateFloor(sid: string, kind: "sim" | "demo"): void {
   registry.privates.delete(key);
 }
 
-/** Stop a session's simulator and demo floor (sign-out, session end, choosing an org). */
+/** Stop a session's simulator and demo floor (sign-out, session end, choosing an org). Its streams reconnect if one ran. */
 export function dropPrivateFloors(sid: string): void {
-  for (const kind of ["sim", "demo"] as const) dropPrivateFloor(sid, kind);
+  const ran = (["sim", "demo"] as const).filter(kind => hasPrivateFloor(sid, kind));
+  for (const kind of ran) dropPrivateFloor(sid, kind);
+  if (ran.length) notifySessionFloor(sid);
 }
 
 /** Stop the private floors of every session that has ended (the five-minute purge): `alive` says whether a session still exists. */

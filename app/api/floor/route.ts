@@ -1,6 +1,7 @@
 import { defaultOrg } from "@/lib/engine/identity";
 import { actorOf, deny, readJson, signedIn } from "@/lib/server/guard";
 import { NOT_CONNECTED_TEXT, chooseFloor, notifySessionFloor } from "@/lib/server/floor";
+import { isOrgId } from "@/lib/orgs";
 import { connectedOrgs, dropPrivateFloor, dropPrivateFloors, hasPrivateFloor, orgRuntime, privateFloor } from "@/lib/server/runtime";
 import { STARTING_TEXT } from "@/lib/server/auth/sessions";
 import { readSession } from "@/lib/server/session";
@@ -19,7 +20,9 @@ export async function GET() {
   const session = await readSession();
   if (!session) return deny(401, "Not signed in.");
   if ("denied" in session) return Response.json({ floor: null, orgs: [], canPrivateFloors: false });
-  return Response.json(floorInfo(session.floor, session.orgs, session.me.role, connectedOrgs()));
+  const connected = connectedOrgs();
+  const notice = isOrgId(session.floor) && !connected.includes(session.floor) ? NOT_CONNECTED_TEXT : null;
+  return Response.json({ ...floorInfo(session.floor, session.orgs, session.me.role, connected), notice });
 }
 
 /**
@@ -27,7 +30,8 @@ export async function GET() {
  * an Admin (their own role, never a "View as" one), their own simulator or demo floor. Only this session's streams
  * end, so they reconnect onto the new floor; nobody else's console changes.
  * Not authorize(): someone viewing an org that has not started (no token yet) must still be able to switch away.
- * Choosing an org stops the session's own simulator and demo floor (they hold places under the server's cap).
+ * Choosing an org stops the session's own simulator and demo floor; choosing one of them stops the other (they hold
+ * places under the server's cap).
  * Answers the new floor's summary; `notice` says why an org shows nothing yet (no token, or still starting).
  */
 export async function POST(req: Request) {
@@ -50,6 +54,7 @@ export async function POST(req: Request) {
     return deny(503, "Your choice could not be saved. Try again in a minute.");
   }
   if (!isPrivate) dropPrivateFloors(session.sid);
+  else dropPrivateFloor(session.sid, floor === "sim" ? "demo" : "sim");
   store().floorChosen(actorOf(session), floor, new Date());
   notifySessionFloor(session.sid);
   if (!rt) {

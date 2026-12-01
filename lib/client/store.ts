@@ -129,7 +129,7 @@ export function toSignIn(): void {
 export function denied(kind: DeniedKind): void {
   disconnect();
   useConsole.setState({ status: kind });
-  retry = setTimeout(() => void connect(), kind === "starting" ? STARTING_RETRY_MS : NO_ACCESS_RETRY_MS);
+  retry = setTimeout(() => void connect(), kind === "no-access" ? NO_ACCESS_RETRY_MS : STARTING_RETRY_MS);
 }
 
 /** Open the server stream. The browser reconnects by itself and gets a fresh snapshot each time. */

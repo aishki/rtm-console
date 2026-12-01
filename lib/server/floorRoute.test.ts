@@ -68,7 +68,7 @@ describe("POST /api/floor", () => {
     const offA = onSessionFloorChange("sid-a", mine), offB = onSessionFloorChange("sid-b", theirs);
     const res = await choose("sim");
     expect(res.status).toBe(200);
-    expect(m.calls).toEqual(["private sid-a sim commercial", "save sid-a sim", "audit agent AG10001 sim"]);
+    expect(m.calls).toEqual(["private sid-a sim commercial", "save sid-a sim", "drop sid-a demo", "audit agent AG10001 sim"]);
     expect(await res.json()).toEqual({ floor: "sim", feed: "sim", genesysOrg: null, realNames: false, cueAgent: null, notice: null });
     expect(mine).toHaveBeenCalledTimes(1);
     expect(theirs).not.toHaveBeenCalled();
@@ -78,6 +78,11 @@ describe("POST /api/floor", () => {
   it("drops this session's own simulator and demo floor once it chooses an org", async () => {
     expect((await choose("gbd")).status).toBe(200);
     expect(m.calls).toEqual(["save sid-a gbd", "drop sid-a all", "audit agent AG10001 gbd"]);
+  });
+
+  it("drops the other private kind when it chooses one, so only one runs at a time", async () => {
+    await choose("demo");
+    expect(m.calls).toEqual(["private sid-a demo commercial", "save sid-a demo", "drop sid-a sim", "audit agent AG10001 demo"]);
   });
 
   it("answers an org's summary, or why it shows nothing yet", async () => {
@@ -138,9 +143,12 @@ describe("GET /api/floor", () => {
       floor: "commercial",
       orgs: [{ org: "commercial", role: "admin", connected: true }, { org: "gbd", role: "admin", connected: false }, { org: "specialty", role: "admin", connected: false }],
       canPrivateFloors: true,
+      notice: null,
     });
     m.lenient = lead;
-    expect(await (await get()).json()).toEqual({ floor: "gbd", orgs: [{ org: "gbd", role: "tl", connected: false }], canPrivateFloors: false });
+    expect(await (await get()).json()).toEqual({
+      floor: "gbd", orgs: [{ org: "gbd", role: "tl", connected: false }], canPrivateFloors: false, notice: "This org is not connected yet.",
+    });
   });
 
   it("answers while a person is not let in (nothing to switch to), and 401 when nobody is signed in", async () => {

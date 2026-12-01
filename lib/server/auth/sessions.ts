@@ -13,6 +13,8 @@ export { SESSION_COOKIE, SESSION_MAX_AGE, looksLikeSession } from "./cookie";
 export const RECHECK_MS = 5 * 60_000;
 
 export const STARTING_TEXT = "The console is starting. Try again in a minute.";
+/** Shown when the floor a session views belongs to an org with no Genesys token. */
+export const NOT_CONNECTED_TEXT = "This org is not connected yet.";
 export const NO_ACCESS_TEXT = "You do not have access to this floor.";
 
 /**

@@ -172,6 +172,18 @@ describe("private floors", () => {
     expect(hasPrivateFloor("sid-a", "sim") || hasPrivateFloor("sid-a", "demo")).toBe(false);
   });
 
+  it("tell the session's streams when they are dropped, and only if one ran", () => {
+    const a = vi.fn(), b = vi.fn();
+    const offA = onSessionFloorChange("sid-a", a), offB = onSessionFloorChange("sid-b", b);
+    dropPrivateFloors("sid-a");
+    expect(a).not.toHaveBeenCalled();
+    privateFloor("sid-a", "sim");
+    dropPrivateFloors("sid-a");
+    expect(a).toHaveBeenCalledTimes(1);
+    expect(b).not.toHaveBeenCalled();
+    offA(); offB();
+  });
+
   it("seed the simulator's names from the org the session gives, else the sample", () => {
     privateFloor("sid-a", "sim", "gbd");
     privateFloor("sid-b", "sim");

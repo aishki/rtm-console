@@ -3,8 +3,8 @@ import type { EngineState } from "@/lib/engine/escalation";
 import { PERMS, resolveView } from "@/lib/engine/scope";
 import { isOrgId } from "@/lib/orgs";
 import type { OrgRole } from "@/lib/engine/identity";
-import { type Runtime, runtimeForFloor } from "./runtime";
-import { NO_ACCESS_TEXT, STARTING_TEXT } from "./auth/sessions";
+import { type Runtime, connectedOrgs, runtimeForFloor } from "./runtime";
+import { NOT_CONNECTED_TEXT, NO_ACCESS_TEXT, STARTING_TEXT } from "./auth/sessions";
 import { type Me, type Session, readSession } from "./session";
 
 /** `floor` is the floor the session chose (a replay may be running over it); `orgs` every org the person is on. */
@@ -29,7 +29,8 @@ export async function authorize(): Promise<Ctx | Response> {
   if (session instanceof Response) return session;
   // Their replay, else the floor they chose; 503 while that floor has not started (an org without a token, say).
   const rt = runtimeForFloor(session.sid, session.floor);
-  if (!rt) return deny(503, STARTING_TEXT);
+  // An org without a token never starts: say so, rather than "starting" (which would suggest waiting).
+  if (!rt) return deny(503, isOrgId(session.floor) && !connectedOrgs().includes(session.floor) ? NOT_CONNECTED_TEXT : STARTING_TEXT);
   // The role comes from the floor being viewed; a replay only re-snaps `who` onto its own people.
   const view = resolveView(rt.engine.S, session.view);
   return { sid: session.sid, me: session.me, view, perms: PERMS[view.role], rt, S: rt.engine.S, floor: session.floor, orgs: session.orgs };

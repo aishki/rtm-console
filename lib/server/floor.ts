@@ -6,8 +6,7 @@ import { defaultOrg, type OrgRole } from "@/lib/engine/identity";
 
 export type { FloorChoice };
 
-/** Told when someone chooses an org that has no Genesys token: it is not started, so it shows nothing yet. */
-export const NOT_CONNECTED_TEXT = "This org is not connected yet.";
+export { NOT_CONNECTED_TEXT } from "./auth/sessions";
 
 export const isFloorChoice = (x: unknown): x is FloorChoice => x === "sim" || x === "demo" || isOrgId(x);
 
