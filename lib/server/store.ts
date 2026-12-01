@@ -8,6 +8,7 @@ import type { BootData, RosterNames, SavedSubscription, Store } from "@/lib/stor
 import type { Rule } from "@/lib/types";
 import type { IncidentSeq } from "@/lib/engine/escalation";
 import type { SavedFloor } from "@/lib/engine/record";
+import { forgetSubscriptions } from "./push";
 
 // The process's store, opened once at start-up (instrumentation.ts), before any request.
 // Kept on globalThis so route handlers and the runtime share it, as they share the registry.
@@ -35,8 +36,7 @@ const PURGE_MS = 60 * 60_000;
 function scheduleSessionPurge(s: Store): void {
   if (g.__rtmPurge) return;
   const purge = () => {
-    // TODO(push): drop the returned push endpoints from the in-memory map too (forgetSubscriptions).
-    s.purgeSessions(new Date()).catch((e: unknown) => {
+    s.purgeSessions(new Date()).then(forgetSubscriptions).catch((e: unknown) => {
       console.error(`Session purge failed: ${e instanceof Error ? e.message : "unknown error"}`);
     });
   };

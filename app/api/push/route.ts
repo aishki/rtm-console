@@ -1,7 +1,5 @@
-import { resolveView } from "@/lib/engine/scope";
 import { deny, readJson, signedIn } from "@/lib/server/guard";
 import { parseSubscription, pushKey, removeSubscription, saveSubscription } from "@/lib/server/push";
-import { liveRuntime } from "@/lib/server/runtime";
 
 /** The key a browser needs to subscribe to desktop alerts; null when push is not configured. */
 export async function GET() {
@@ -10,14 +8,14 @@ export async function GET() {
   return Response.json({ key: pushKey });
 }
 
-/** Register this browser for the caller's desktop alerts. Alerts always follow the live floor, never a replay. */
+/** Register this browser for the signed-in person's desktop alerts: their own, not the "View as" person's. Alerts always follow the live floor, never a replay. */
 export async function POST(req: Request) {
   const session = await signedIn();
   if (session instanceof Response) return session;
   if (!pushKey) return deny(503, "Desktop alerts are not configured on this server.");
   const sub = parseSubscription((await readJson(req)).subscription);
   if (!sub) return deny(400, "Not a push subscription.");
-  saveSubscription(resolveView(liveRuntime().engine.S, session.view), sub, req.headers.get("user-agent") ?? undefined);
+  saveSubscription(session.me, session.sid, sub, req.headers.get("user-agent") ?? undefined);
   return Response.json({ ok: true });
 }
 

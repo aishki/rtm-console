@@ -54,6 +54,8 @@ export interface ResolveDeps {
   viewAs: boolean;
   /** The view chosen through "View as", if any. */
   viewCookie: View | null;
+  /** Told the push endpoints that went with a session that has just ended. */
+  onEnded?: (endpoints: string[]) => void;
 }
 
 /**
@@ -62,7 +64,8 @@ export interface ResolveDeps {
  */
 export async function resolveSession(row: SessionRow, deps: ResolveDeps, now: Date): Promise<{ me: Me; view: View } | Denied | null> {
   if ((await recheck(deps.cgs, row, now)) === "end") {
-    await deps.sessions.deleteSession(row.hash);
+    const endpoints = await deps.sessions.deleteSession(row.hash);
+    deps.onEnded?.(endpoints);
     return null;
   }
   if (now.getTime() - row.checkedAt.getTime() >= RECHECK_MS) await deps.sessions.sessionChecked(row.hash, now);

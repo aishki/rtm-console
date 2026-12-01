@@ -2,7 +2,7 @@ import { defaultRules } from "@/lib/engine/rules";
 import { isOrgId } from "@/lib/orgs";
 import { loadActiveOrg, saveActiveOrg } from "@/lib/server/tokenStore";
 import { RTM_DIR, readQueueMapFile, writeQueueMapFile, writeRosterFile } from "./files";
-import type { SessionRow, Store } from "./store";
+import type { SavedSubscription, SessionRow, Store } from "./store";
 
 /**
  * Keeps nothing in a database: development without one, unit tests and CSV replays. Rules and their
@@ -13,6 +13,13 @@ import type { SessionRow, Store } from "./store";
 export function memoryStore(opts: { dir?: string | null } = {}): Store {
   const dir = opts.dir === undefined ? RTM_DIR() : opts.dir;
   const sessions = new Map<string, SessionRow>();
+  // Only to know which subscriptions go with a session; the app keeps its own copy for sending.
+  const subs = new Map<string, SavedSubscription>();
+  const dropSubscriptions = (ended: (sessionHash: string) => boolean): string[] => {
+    const gone: string[] = [];
+    for (const [endpoint, s] of subs) if (s.sessionHash !== null && ended(s.sessionHash)) { subs.delete(endpoint); gone.push(endpoint); }
+    return gone;
+  };
   return {
     kind: "memory",
     loadRules: async () => defaultRules(),
@@ -27,9 +34,9 @@ export function memoryStore(opts: { dir?: string | null } = {}): Store {
     },
     async saveQueueMap(rows) { if (dir !== null) writeQueueMapFile(rows, dir); },
     rosterChanged(org, roster) { if (dir !== null) writeRosterFile(org, roster, dir); },
-    subscriptionSaved() {},
+    subscriptionSaved(s) { subs.set(s.sub.endpoint, { ...s }); },
     subscriptionDelivered() {},
-    subscriptionRemoved() {},
+    subscriptionRemoved(endpoint) { subs.delete(endpoint); },
     activeOrgChanged(org) { if (dir !== null) saveActiveOrg(org, dir); },
     feedSwitched() {},
     shiftStarted() {},
@@ -50,10 +57,14 @@ export function memoryStore(opts: { dir?: string | null } = {}): Store {
       const s = sessions.get(hash);
       if (s) s.checkedAt = at;
     },
-    async deleteSession(hash) { sessions.delete(hash); return []; },
+    async deleteSession(hash) {
+      sessions.delete(hash);
+      return dropSubscriptions(h => h === hash);
+    },
     async purgeSessions(now) {
-      for (const [h, s] of sessions) if (s.expiresAt <= now) sessions.delete(h);
-      return [];
+      const ended = new Set<string>();
+      for (const [h, s] of sessions) if (s.expiresAt <= now) { sessions.delete(h); ended.add(h); }
+      return dropSubscriptions(h => ended.has(h));
     },
     flush: async () => {},
     close: async () => {},

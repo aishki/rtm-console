@@ -2,16 +2,21 @@ import webpush, { type PushSubscription } from "web-push";
 import type { AlertNote, View } from "@/lib/types";
 import { alertsFor } from "@/lib/alerts";
 import type { EngineState } from "@/lib/engine/escalation";
+import { identify } from "@/lib/engine/identity";
 import { inScope } from "@/lib/engine/scope";
 import { env } from "@/lib/env";
+import { accessLists } from "./auth/lists";
+import type { Me } from "./auth/sessions";
 import type { Batch } from "./runtime";
 import { bootSubscriptions, store } from "./store";
-import type { NotificationSent } from "@/lib/store/store";
+import type { NotificationSent, SavedSubscription } from "@/lib/store/store";
 
 // Web Push: delivers nudges and escalations as system notifications, including to people
 // whose browser is minimized or closed. Each browser registers a subscription for the
 // person it is signed in as; the push services (Google for Chrome, Microsoft for Edge)
-// relay the encrypted payload.
+// relay the encrypted payload. A subscription keeps the Domain ID and the session that registered it:
+// what the person sees is worked out afresh from the floor on every send, and signing out (or a session
+// that ends) takes the browser's subscriptions with it.
 
 const { VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY, VAPID_SUBJECT } = env();
 
@@ -25,9 +30,8 @@ const TTL_SECONDS = 60;
 /** The server posts to whatever endpoint a browser hands it, so only real push services are accepted. */
 const PUSH_HOSTS = [".googleapis.com", ".notify.windows.com", ".push.services.mozilla.com", ".push.apple.com"];
 
-interface Entry { sub: PushSubscription; view: View }
+interface Entry { sub: PushSubscription; domainId: string; sessionHash: string | null }
 // Kept by the store (push_subscription with PostgreSQL), so a restart keeps everyone's alerts.
-// TODO(SSO): `view` is the "View as" person; bind subscriptions to the signed-in user instead.
 const g = globalThis as typeof globalThis & { __rtmPushSubs?: Map<string, Entry> };
 /** Read from what the store loaded at start-up the first time it is needed. */
 const subs = (): Map<string, Entry> => (g.__rtmPushSubs ??= new Map(bootSubscriptions().map(e => [e.sub.endpoint, e])));
@@ -41,10 +45,10 @@ export function parseSubscription(x: unknown): PushSubscription | null {
   return { endpoint: s.endpoint, keys: { p256dh: s.keys.p256dh, auth: s.keys.auth } };
 }
 
-/** One entry per browser: re-registering moves the browser to the person now using it. */
-export function saveSubscription(view: View, sub: PushSubscription, userAgent?: string): void {
-  const entry = {
-    sub: { endpoint: sub.endpoint, keys: { p256dh: sub.keys.p256dh, auth: sub.keys.auth } }, view: { role: view.role, who: view.who },
+/** One entry per browser: re-registering moves the browser to the person now signed in, and to their session. */
+export function saveSubscription(me: Me, sessionHash: string, sub: PushSubscription, userAgent?: string): void {
+  const entry: SavedSubscription = {
+    sub: { endpoint: sub.endpoint, keys: { p256dh: sub.keys.p256dh, auth: sub.keys.auth } }, domainId: me.domainId, sessionHash,
     ...(userAgent && { userAgent: userAgent.slice(0, 300) }),
   };
   subs().set(sub.endpoint, entry);
@@ -53,6 +57,11 @@ export function saveSubscription(view: View, sub: PushSubscription, userAgent?: 
 
 export function removeSubscription(endpoint: string): void {
   if (subs().delete(endpoint)) store().subscriptionRemoved(endpoint);
+}
+
+/** Stop sending to these browsers. The store has already deleted them, along with the session they belonged to. */
+export function forgetSubscriptions(endpoints: string[]): void {
+  for (const e of endpoints) subs().delete(e);
 }
 
 /** Each browser's last recorded delivery, so a busy floor records at most one every few minutes per browser. */
@@ -78,16 +87,31 @@ function send(sub: PushSubscription, note: AlertNote, log?: { view: View; level:
   });
 }
 
+/**
+ * What one subscriber gets from a batch, with the view it is for: worked out from their Domain ID on the floor now,
+ * so an agent has their own nudges and a leader the call-outs in their span. null when they are not on the floor
+ * or it is still starting: nothing is sent.
+ */
+export function notesFor(S: EngineState, entry: Entry, batch: Batch, lists: { admins: Set<string>; seniors: Set<string> }): { view: View; notes: AlertNote[] } | null {
+  const view = identify(S, entry.domainId, lists);
+  if (!view || view === "starting") return null;
+  const notes = alertsFor(
+    view.role,
+    // The same nudges the stream sends: an agent's own, none for leaders.
+    view.role === "agent" ? batch.nudges.filter(n => n.agentId === view.who) : [],
+    batch.toasts.flatMap(e => (e.instance && inScope(S, view, e.instance) ? [{ title: e.title, body: e.body, n: e.instance.n, team: e.instance.isFloor ? undefined : e.instance.team }] : [])),
+  );
+  return { view, notes };
+}
+
 /** Push what the live floor just raised to every subscriber it is in scope for. `log`: keep each delivery (a Genesys floor). */
 export function pushBatch(S: EngineState, batch: Batch, log = false): void {
   if (!pushKey || !subs().size || (!batch.nudges.length && !batch.toasts.length)) return;
-  for (const { sub, view } of subs().values()) {
-    const notes = alertsFor(
-      view.role,
-      // The same nudges the stream sends: an agent's own, none for leaders.
-      view.role === "agent" ? batch.nudges.filter(n => n.agentId === view.who) : [],
-      batch.toasts.flatMap(e => (e.instance && inScope(S, view, e.instance) ? [{ title: e.title, body: e.body, n: e.instance.n, team: e.instance.isFloor ? undefined : e.instance.team }] : [])),
-    );
-    for (const note of notes) send(sub, note, log ? { view, level: note.nudge ? "nudge" : S.ledger.find(r => r.n === note.n)?.stage ?? "info" } : undefined);
+  const lists = accessLists();
+  for (const entry of subs().values()) {
+    const got = notesFor(S, entry, batch, lists);
+    if (!got) continue;
+    const { view, notes } = got;
+    for (const note of notes) send(entry.sub, note, log ? { view, level: note.nudge ? "nudge" : S.ledger.find(r => r.n === note.n)?.stage ?? "info" } : undefined);
   }
 }

@@ -6,7 +6,7 @@ import { domainIdOf } from "@/lib/engine/format";
 import type { QueueMapRow } from "@/lib/import/queueMap";
 import { ORGS, type OrgId, isOrgId } from "@/lib/orgs";
 import { queueKey } from "@/lib/queueStats";
-import type { Actor, Incident, Instance, InvAction, Place, Role, Rule, RuleId, RuleOverride } from "@/lib/types";
+import type { Actor, Incident, Instance, InvAction, Place, Rule, RuleId, RuleOverride } from "@/lib/types";
 import type { AckVia } from "@/lib/engine/record";
 import { floorDate, floorMidnight } from "@/lib/floorTime";
 import { loadActiveOrg } from "@/lib/server/tokenStore";
@@ -317,10 +317,10 @@ export function postgresStore(db: Kysely<DB>, opts: { foldMs?: number; log?: (ms
       case "override": return writeOverride(tx, e);
       case "roster": return writeRoster(tx, e.org, e.roster);
       case "sub": {
-        const { sub, view, userAgent } = e.s;
-        const row = { endpoint_hash: hashOf(sub.endpoint), endpoint: sub.endpoint, p256dh: sub.keys.p256dh, auth: sub.keys.auth, person_id: view.who, role: view.role, user_agent: userAgent ?? null };
+        const { sub, domainId, sessionHash, userAgent } = e.s;
+        const row = { endpoint_hash: hashOf(sub.endpoint), endpoint: sub.endpoint, p256dh: sub.keys.p256dh, auth: sub.keys.auth, domain_id: domainId, session_hash: sessionHash, user_agent: userAgent ?? null };
         await tx.insertInto("push_subscription").values(row).onConflict(oc => oc.column("endpoint_hash").doUpdateSet({
-          p256dh: row.p256dh, auth: row.auth, person_id: row.person_id, role: row.role, user_agent: row.user_agent, updated_at: sql`now()`,
+          p256dh: row.p256dh, auth: row.auth, domain_id: row.domain_id, session_hash: row.session_hash, user_agent: row.user_agent, updated_at: sql`now()`,
         })).execute();
         return;
       }
@@ -462,11 +462,11 @@ export function postgresStore(db: Kysely<DB>, opts: { foldMs?: number; log?: (ms
       const queueMap = await readQueueMap(db);
       const rosters: Partial<Record<OrgId, RosterNames | null>> = {};
       for (const o of ORGS) rosters[o.id] = await readRoster(db, o.id);
-      const subs = await db.selectFrom("push_subscription").select(["endpoint", "p256dh", "auth", "person_id", "role", "user_agent"]).execute();
+      const subs = await db.selectFrom("push_subscription").select(["endpoint", "p256dh", "auth", "domain_id", "session_hash", "user_agent"]).execute();
       const shown = await db.selectFrom("genesys_org").select("org_id").where("on_screen", "=", true).executeTakeFirst();
       return {
         queueMap, rosters, floors: await floorsWithCalls(), ...(await readCounters(db)),
-        subscriptions: subs.map(s => ({ sub: { endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } }, view: { role: s.role as Role, who: s.person_id }, ...(s.user_agent !== null && { userAgent: s.user_agent }) })),
+        subscriptions: subs.map(s => ({ sub: { endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } }, domainId: s.domain_id, sessionHash: s.session_hash, ...(s.user_agent !== null && { userAgent: s.user_agent }) })),
         // Before the database knew it, the org on screen was in .rtm/genesys-org.
         ...(shown && isOrgId(shown.org_id) ? { activeOrg: shown.org_id } : opts.importDir !== null ? { activeOrg: loadActiveOrg(opts.importDir) } : {}),
       };
@@ -486,12 +486,21 @@ export function postgresStore(db: Kysely<DB>, opts: { foldMs?: number; log?: (ms
       await db.updateTable("app_session").set({ checked_at: at }).where("session_hash", "=", hash).execute();
     },
     async deleteSession(hash) {
-      await db.deleteFrom("app_session").where("session_hash", "=", hash).execute();
-      return [];
+      await flush(); // a subscription still waiting to be written would otherwise outlive its session
+      return db.transaction().execute(async tx => {
+        const gone = await tx.deleteFrom("push_subscription").where("session_hash", "=", hash).returning("endpoint").execute();
+        await tx.deleteFrom("app_session").where("session_hash", "=", hash).execute();
+        return gone.map(r => r.endpoint);
+      });
     },
     async purgeSessions(now) {
-      await db.deleteFrom("app_session").where("expires_at", "<=", now).execute();
-      return [];
+      await flush();
+      return db.transaction().execute(async tx => {
+        const ended = tx.selectFrom("app_session").select("session_hash").where("expires_at", "<=", now);
+        const gone = await tx.deleteFrom("push_subscription").where("session_hash", "in", ended).returning("endpoint").execute();
+        await tx.deleteFrom("app_session").where("expires_at", "<=", now).execute();
+        return gone.map(r => r.endpoint);
+      });
     },
 
     async saveQueueMap(rows, by) {

@@ -22,10 +22,12 @@ export interface RosterNames {
   queues?: { id: string; name: string; division?: string }[];
 }
 
-/** A browser registered for desktop alerts, and who it is signed in as. */
+/** A browser registered for desktop alerts: the Domain ID it is signed in as, and the session (its hash) that registered it. */
 export interface SavedSubscription {
   sub: { endpoint: string; keys: { p256dh: string; auth: string } };
-  view: { role: Role; who: string | null };
+  domainId: string;
+  /** Null when no session is known; the subscription then lasts until the browser unsubscribes. */
+  sessionHash: string | null;
   /** The browser, as its User-Agent header names it. */
   userAgent?: string;
 }

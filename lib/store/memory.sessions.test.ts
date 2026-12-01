@@ -31,6 +31,20 @@ describe("memory store sessions", () => {
     expect(await s.readSessionRow("a", t0)).toBeNull();
   });
 
+  it("takes a session's push subscriptions with it, and returns their endpoints", async () => {
+    const s = memoryStore({ dir: null });
+    const sub = (n: string, sessionHash: string | null) => ({ sub: { endpoint: `https://fcm.googleapis.com/${n}`, keys: { p256dh: "k", auth: "a" } }, domainId: "AG12345", sessionHash });
+    await s.createSession(row("a", later));
+    await s.createSession(row("old", new Date(t0.getTime() - 1000)));
+    s.subscriptionSaved(sub("a1", "a"));
+    s.subscriptionSaved(sub("a2", "a"));
+    s.subscriptionSaved(sub("o1", "old"));
+    s.subscriptionSaved(sub("none", null));
+    expect(await s.purgeSessions(t0)).toEqual(["https://fcm.googleapis.com/o1"]);
+    expect(await s.deleteSession("a")).toEqual(["https://fcm.googleapis.com/a1", "https://fcm.googleapis.com/a2"]);
+    expect(await s.deleteSession("a")).toEqual([]);
+  });
+
   it("purges only the expired ones", async () => {
     const s = memoryStore({ dir: null });
     await s.createSession(row("old", new Date(t0.getTime() - 1000)));

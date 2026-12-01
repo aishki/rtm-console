@@ -130,6 +130,13 @@ describe("resolveSession", () => {
     expect(d.sessions.deleteSession).toHaveBeenCalledWith("h1");
     expect(d.sessions.sessionChecked).not.toHaveBeenCalled();
   });
+  it("hands the push endpoints of an ended session to onEnded", async () => {
+    const onEnded = vi.fn();
+    const sessions = { sessionChecked: vi.fn(async () => {}), deleteSession: vi.fn(async () => ["https://fcm.googleapis.com/x"]) };
+    const d = deps({ cgs: cgsWith(changedAt, false), onEnded, sessions });
+    expect(await resolveSession(row(), d, due)).toBeNull();
+    expect(onEnded).toHaveBeenCalledWith(["https://fcm.googleapis.com/x"]);
+  });
   it("is starting while the floor is empty", async () => {
     expect(await resolveSession(row(), deps({ floor: null }), t0)).toEqual({ denied: "starting" });
   });

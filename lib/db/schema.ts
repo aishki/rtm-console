@@ -197,12 +197,12 @@ export interface Person {
 export interface PushSubscription {
   auth: string;
   created_at: Generated<Timestamp>;
+  domain_id: string;
   endpoint: string;
   endpoint_hash: string;
   last_success_at: Timestamp | null;
   p256dh: string;
-  person_id: string | null;
-  role: string;
+  session_hash: string | null;
   updated_at: Generated<Timestamp>;
   user_agent: string | null;
 }

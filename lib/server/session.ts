@@ -1,10 +1,12 @@
 import { cookies } from "next/headers";
 import type { Role, View } from "@/lib/types";
 import { ROLE_LABEL } from "@/lib/engine/rules";
-import { env, idList } from "@/lib/env";
+import { env } from "@/lib/env";
 import { cgsAuth } from "./auth/cgsauth";
+import { accessLists } from "./auth/lists";
 import { type Denied, type Me, SESSION_COOKIE, hashSession, looksLikeSession, resolveSession } from "./auth/sessions";
 import { identityFloor } from "./runtime";
+import { forgetSubscriptions } from "./push";
 import { store } from "./store";
 
 export type { Denied, Me };
@@ -18,8 +20,7 @@ export const canViewAs = (me: Pick<Me, "role">, viewAs: boolean = VIEW_AS): bool
 export const VIEW_COOKIE = "rtm_view";
 const COOKIE = { path: "/", sameSite: "lax", httpOnly: true } as const;
 
-/** Who signs in as Admin or Senior Manager whatever the floor says (RTM_ADMIN_IDS, RTM_SENIOR_IDS). */
-export const accessLists = () => ({ admins: idList(env().RTM_ADMIN_IDS), seniors: idList(env().RTM_SENIOR_IDS) });
+export { accessLists };
 
 export const isRole = (x: unknown): x is Role => typeof x === "string" && x in ROLE_LABEL;
 
@@ -57,6 +58,7 @@ export async function readSession(): Promise<Session | Denied | null> {
     lists: accessLists(),
     viewAs: VIEW_AS,
     viewCookie: parseView(jar.get(VIEW_COOKIE)?.value),
+    onEnded: forgetSubscriptions,
   }, now);
   if (!r) {
     forget();

@@ -58,7 +58,7 @@ describe.skipIf(!url)("PostgreSQL: migrations and the store", () => {
   it("migrates an empty database, and a second run does nothing", async () => {
     const first = await migrator().migrateToLatest();
     expect(first.error).toBeUndefined();
-    expect(first.results?.map(r => r.status)).toEqual(Array(9).fill("Success"));
+    expect(first.results?.map(r => r.status)).toEqual(Array(10).fill("Success"));
     const second = await migrator().migrateToLatest();
     expect(second.error).toBeUndefined();
     expect(second.results).toEqual([]);
@@ -261,16 +261,16 @@ describe.skipIf(!url)("PostgreSQL: migrations and the store", () => {
   it("keeps desktop-alert subscriptions and the org on screen", async () => {
     const store = postgresStore(db, { importDir: null });
     const sub = { endpoint: "https://fcm.googleapis.com/fcm/send/abc", keys: { p256dh: "k", auth: "a" } };
-    store.subscriptionSaved({ sub, view: { role: "agent", who: "a1" } });
-    store.subscriptionSaved({ sub, view: { role: "tl", who: "tl1" }, userAgent: "Chrome" }); // the browser moved to another person
+    store.subscriptionSaved({ sub, domainId: "AG10001", sessionHash: "s1" });
+    store.subscriptionSaved({ sub, domainId: "AG20002", sessionHash: "s2", userAgent: "Chrome" }); // the browser moved to another person
     store.subscriptionDelivered(sub.endpoint);
-    store.subscriptionSaved({ sub: { ...sub, endpoint: `${sub.endpoint}2` }, view: { role: "agent", who: "a2" } });
+    store.subscriptionSaved({ sub: { ...sub, endpoint: `${sub.endpoint}2` }, domainId: "AG10002", sessionHash: null });
     store.subscriptionRemoved(`${sub.endpoint}2`);
     store.activeOrgChanged("specialty");
     store.activeOrgChanged("commercial");
     await store.flush();
     const boot = await store.loadBoot();
-    expect(boot.subscriptions).toEqual([{ sub, view: { role: "tl", who: "tl1" }, userAgent: "Chrome" }]);
+    expect(boot.subscriptions).toEqual([{ sub, domainId: "AG20002", sessionHash: "s2", userAgent: "Chrome" }]);
     const row = await db.selectFrom("push_subscription").select("last_success_at").executeTakeFirstOrThrow();
     expect(row.last_success_at).toBeInstanceOf(Date);
     expect(boot.activeOrg).toBe("commercial");
@@ -588,13 +588,21 @@ describe.skipIf(!url)("PostgreSQL: migrations and the store", () => {
     const at = new Date(t0.getTime() + 300_000);
     await store.sessionChecked("h-live", at);
     expect((await store.readSessionRow("h-live", t0))?.checkedAt).toEqual(at);
-    expect(await store.deleteSession("h-live")).toEqual([]);
+    const sub = (n: string, sessionHash: string | null) => ({ sub: { endpoint: `https://fcm.googleapis.com/fcm/send/${n}`, keys: { p256dh: "k", auth: "a" } }, domainId: "AG12345", sessionHash });
+    store.subscriptionSaved(sub("live", "h-live"));
+    store.subscriptionSaved(sub("other", "h-other"));
+    expect(await store.deleteSession("h-live")).toEqual([sub("live", null).sub.endpoint]);
     expect(await store.readSessionRow("h-live", t0)).toBeNull();
     await store.createSession(row("h-old", new Date(t0.getTime() - 1000)));
     await store.createSession(row("h-new", later));
-    await store.purgeSessions(t0);
+    store.subscriptionSaved(sub("old", "h-old"));
+    store.subscriptionSaved(sub("new", "h-new"));
+    expect(await store.purgeSessions(t0)).toEqual([sub("old", null).sub.endpoint]);
     const left = await db.selectFrom("app_session").select("session_hash").execute();
     expect(left.map(r => r.session_hash)).toEqual(["h-new"]);
+    // Only the subscriptions of ended sessions went; one whose session this table never held stays.
+    const kept = await db.selectFrom("push_subscription").select("session_hash").orderBy("session_hash").execute();
+    expect(kept.map(r => r.session_hash)).toEqual(["h-new", "h-other"]);
     await store.close().catch(() => {});
   });
 
