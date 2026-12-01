@@ -1,6 +1,7 @@
 import type { FloorSource, NudgeEvent, Rule, ToastEvent, View } from "@/lib/types";
 import type { ReplayEvent } from "@/lib/csv/parse";
 import { type Engine, type EngineOptions, createEngine } from "@/lib/engine/engine";
+import type { Floor } from "@/lib/engine/scope";
 import { type IncidentCounter, type IncidentSeq, incidentCounter } from "@/lib/engine/escalation";
 import type { Recorder } from "@/lib/engine/record";
 import { defaultRules } from "@/lib/engine/rules";
@@ -283,6 +284,9 @@ const sharedIncidents: IncidentCounter = incidentCounter(registry.incidentSeq);
 
 /** The floor on screen, if it is running. */
 const onScreen = (): Runtime | undefined => (registry.source === "gencloud" ? registry.orgs[registry.org] : registry.floors[registry.source]);
+
+/** The floor on screen for the whole server, or null when none is running. Roles are worked out from this, never from a replay. */
+export const onScreenFloor = (): Floor | null => onScreen()?.engine.S ?? null;
 
 /** Real names for the simulator: from the org's running floor, else from the roster it last delivered. */
 function realSeed(): SimSeed | undefined {
