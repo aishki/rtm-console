@@ -68,7 +68,7 @@ const fields = {
   RTM_ADMIN_SECRET: secret(16).optional(),
   /** The CGSAuth database, read to check Domain ID and password at sign-in. Unset = sign-in is unavailable. */
   MONGODB_URI_CGSAUTH: mongoUrl().optional(),
-  /** Comma-separated Domain IDs that sign in as Admin and as Senior Manager. Malformed entries are ignored (see idList). */
+  /** Comma-separated Domain IDs that sign in as Admin and as Senior Leader. Malformed entries are ignored (see idList). */
   RTM_ADMIN_IDS: text().optional(),
   RTM_SENIOR_IDS: text().optional(),
   RTM_TIME_ZONE: text().refine(validZone, "is not a time zone (use an IANA name such as America/New_York)").default("America/New_York"),
