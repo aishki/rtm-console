@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { Agent } from "../types";
-import { floorReady, identify } from "./identity";
+import { defaultOrg, floorReady, identify, identifyAcross } from "./identity";
 import type { Floor } from "./scope";
+import type { OrgRole } from "./identity";
 
 const none = { admins: new Set<string>(), seniors: new Set<string>() };
 const agent = (uid: string, name: string, id: number): Agent => ({ id, uid, name }) as Agent;
@@ -52,5 +53,80 @@ describe("floorReady", () => {
     expect(floorReady({ org: [], agents: [], people: {} })).toBe(false);
     expect(floorReady({ org: [], agents: [], people: { u: { name: "x", supervisor: null } } })).toBe(true);
     expect(floorReady(floor())).toBe(true);
+  });
+});
+
+describe("identifyAcross", () => {
+  // Team Lead AG20002 on this floor
+  const tlFloor = (): Floor => floor();
+  // AG20002 as a plain agent on this floor
+  const agentFloor = (): Floor => ({
+    org: [],
+    agents: [agent("a1", "Tan, Bo - AG20002", 0)],
+    people: { a1: { name: "Tan, Bo - AG20002", supervisor: "m1" }, m1: { name: "Boss, Al - AG50005", supervisor: null } },
+  });
+  // AG20002 as a Manager on this floor
+  const mgrFloor = (): Floor => ({
+    org: [],
+    agents: [agent("a1", "Lee, Ann - AG10001", 0)],
+    people: {
+      a1: { name: "Lee, Ann - AG10001", supervisor: "t1" },
+      t1: { name: "Kim, Di - AG60006", supervisor: "m1" },
+      m1: { name: "Tan, Bo - AG20002", supervisor: null },
+    },
+  });
+
+  it("returns every org the person is on, with the role there", () => {
+    const r = identifyAcross(
+      [{ org: "gbd", floor: tlFloor() }, { org: "specialty", floor: agentFloor() }],
+      "AG20002",
+      none,
+    );
+    expect(r).toEqual([
+      { org: "gbd", role: "tl", who: "u2" },
+      { org: "specialty", role: "agent", who: "a1" },
+    ]);
+    expect(defaultOrg(r as OrgRole[])).toBe("gbd");
+  });
+  it("breaks a tie on the first org in ORGS order", () => {
+    const r = identifyAcross(
+      [{ org: "specialty", floor: agentFloor() }, { org: "gbd", floor: agentFloor() }],
+      "AG20002",
+      none,
+    ) as OrgRole[];
+    expect(defaultOrg(r)).toBe("gbd");
+  });
+  it("a Manager on another org beats a Team Lead", () => {
+    const r = identifyAcross(
+      [{ org: "commercial", floor: tlFloor() }, { org: "specialty", floor: mgrFloor() }],
+      "AG20002",
+      none,
+    ) as OrgRole[];
+    expect(defaultOrg(r)).toBe("specialty");
+  });
+  it("a listed admin is on all three orgs, connected or not", () => {
+    const r = identifyAcross([], "AG99999", { admins: new Set(["AG99999"]), seniors: new Set(["AG99999"]) });
+    expect(r).toEqual([
+      { org: "commercial", role: "admin", who: null },
+      { org: "gbd", role: "admin", who: null },
+      { org: "specialty", role: "admin", who: null },
+    ]);
+  });
+  it("a listed senior leader is on all three orgs", () => {
+    const r = identifyAcross([], "AG99999", { admins: new Set(), seniors: new Set(["AG99999"]) }) as OrgRole[];
+    expect(r.map(x => x.role)).toEqual(["senior", "senior", "senior"]);
+  });
+  it("null when nobody is found on ready floors", () => {
+    expect(identifyAcross([{ org: "gbd", floor: tlFloor() }, { org: "specialty", floor: agentFloor() }], "AG77777", none)).toBeNull();
+  });
+  it("starting when nobody is found and a floor is missing or not ready", () => {
+    expect(identifyAcross([{ org: "gbd", floor: null }], "AG77777", none)).toBe("starting");
+    expect(
+      identifyAcross([{ org: "gbd", floor: { org: [], agents: [], people: {} } }, { org: "specialty", floor: tlFloor() }], "AG77777", none),
+    ).toBe("starting");
+  });
+  it("found on a ready floor wins even while another floor is starting", () => {
+    const r = identifyAcross([{ org: "gbd", floor: null }, { org: "specialty", floor: tlFloor() }], "AG20002", none);
+    expect(r).toEqual([{ org: "specialty", role: "tl", who: "u2" }]);
   });
 });
