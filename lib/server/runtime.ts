@@ -126,17 +126,21 @@ const remembering = (feed: FeedSource, org: OrgId): FeedSource => ({
   }),
 });
 
-let directory: GencloudConfig["directory"] | null | undefined;
-/** The CGS directory, set up once: one cache and one request pace for every org's feed. Undefined without CGS_AUTH_API_KEY. */
+// On globalThis, so the boot bundle (instrumentation) and the route bundles share it.
+const gd = globalThis as typeof globalThis & { __rtmCgsDirectory?: GencloudConfig["directory"] | null };
+/**
+ * The CGS directory, set up once per process: one cache and one request pace for every org's feed, whichever
+ * bundle started it. Undefined without CGS_AUTH_API_KEY.
+ */
 function cgsDirectory(): GencloudConfig["directory"] {
-  if (directory === undefined) {
+  if (gd.__rtmCgsDirectory === undefined) {
     const apiKey = env().CGS_AUTH_API_KEY;
     const cache = apiKey ? fileManagerCache() : null;
-    directory = apiKey && cache
+    gd.__rtmCgsDirectory = apiKey && cache
       ? { managerOf: cgsManagerLookup({ baseUrl: env().CGS_AUTH_BASE_URL, apiKey, cache, warn: m => console.warn(m) }), done: () => cache.flush() }
       : null;
   }
-  return directory ?? undefined;
+  return gd.__rtmCgsDirectory ?? undefined;
 }
 
 /** Where an org's API is. GENCLOUD_API_BASE can still move Commercial's. */
@@ -309,6 +313,7 @@ let factories: Factories = realFactories;
  * running is stopped and forgotten first, so each test starts from none.
  */
 export function __setRuntimeFactoryForTests(f: Partial<Factories> | null): void {
+  if (!process.env.VITEST) throw new Error("__setRuntimeFactoryForTests is for tests only.");
   for (const rt of Object.values(registry.orgs)) rt?.stop();
   for (const rt of registry.privates.values()) rt.stop();
   for (const rt of registry.replays.values()) rt.stop();
@@ -384,7 +389,12 @@ export async function startConnectedOrgs({ rosterTimeoutMs = ROSTER_TIMEOUT_MS }
   const orgs = connectedOrgs();
   for (const [i, org] of orgs.entries()) {
     const wasRunning = !!registry.orgs[org];
-    const rt = startOrg(org);
+    let rt: Runtime;
+    // One org that cannot start (a bad setting, a broken saved floor) leaves the others running.
+    try { rt = startOrg(org); } catch (err) {
+      console.error(`Could not start the ${org} floor:`, err instanceof Error ? err.message : String(err));
+      continue;
+    }
     if (!wasRunning && i < orgs.length - 1) await rosterOrTimeout(rt, rosterTimeoutMs);
   }
 }

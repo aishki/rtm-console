@@ -1,7 +1,7 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { genesysToken, loadActiveOrg, saveActiveOrg, saveGenesysToken, tokenFile, validAdminSecret } from "./tokenStore";
 
 describe("genesys token store", () => {
@@ -57,5 +57,26 @@ describe("admin secret", () => {
   it("refuses everything while no secret is configured", () => {
     expect(validAdminSecret("", "")).toBe(false);
     expect(validAdminSecret("anything", "")).toBe(false);
+  });
+});
+
+describe("the token cache", () => {
+  afterEach(() => { vi.restoreAllMocks(); vi.resetModules(); });
+
+  it("is one for every module instance: a token saved through one bundle is the one another reads", async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "rtm-cwd-"));
+    try {
+      vi.spyOn(process, "cwd").mockReturnValue(dir);
+      vi.resetModules();
+      const boot = await import("./tokenStore");
+      expect(boot.genesysToken("specialty", undefined, {})).toBeUndefined();
+      vi.resetModules();
+      const route = await import("./tokenStore");
+      expect(route).not.toBe(boot);
+      route.saveGenesysToken("specialty", "pasted-later");
+      expect(boot.genesysToken("specialty", undefined, {})).toBe("pasted-later");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

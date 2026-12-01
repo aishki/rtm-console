@@ -18,7 +18,10 @@ export const TOKEN_ENV: Record<OrgId, TokenVar> = { commercial: "GENESYS_TOKEN",
 /** Commercial keeps the file it had before there were several orgs. */
 export const tokenFile = (org: OrgId, dir = DIR()): string => path.join(dir, org === "commercial" ? "genesys-token" : `genesys-token.${org}`);
 
-const cached = new Map<string, string | null>();
+// On globalThis: the boot bundle (instrumentation, which starts the org floors) and the route bundles load this
+// module separately, and a token pasted on /admin/token must reach the feeds the boot bundle started.
+const g = globalThis as typeof globalThis & { __rtmTokenCache?: Map<string, string | null> };
+const cached = (g.__rtmTokenCache ??= new Map<string, string | null>());
 
 function stored(file: string): string | null {
   try { return readFileSync(file, "utf8").trim() || null; } catch { return null; }

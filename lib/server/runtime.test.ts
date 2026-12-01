@@ -106,6 +106,17 @@ describe("startConnectedOrgs", () => {
     await done;
   });
 
+  it("carries on with the next org when one fails to start, and says which", async () => {
+    withTokens("gbd", "specialty");
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    __setRuntimeFactoryForTests({ gencloud: org => { if (org === "gbd") throw new Error("no route to host"); const rt = fake(org, org); made.push(rt); return rt; } });
+    await startConnectedOrgs();
+    expect(made.map(r => r.label)).toEqual(["specialty"]);
+    expect(orgRuntime("gbd")).toBeUndefined();
+    expect(error).toHaveBeenCalledWith(expect.stringContaining("gbd"), expect.stringContaining("no route to host"));
+    error.mockRestore();
+  });
+
   it("starts nothing without a token", async () => {
     await startConnectedOrgs();
     expect(made).toEqual([]);
