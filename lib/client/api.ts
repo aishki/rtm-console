@@ -3,7 +3,7 @@
 import type { CsvCols, MappedState } from "@/lib/csv/parse";
 import type { ImportSummary } from "@/lib/import/floor";
 import type { OrgId } from "@/lib/orgs";
-import type { AgentState, FeedKind, FloorChoice, Incident, Instance, InvAction, Place, QueueMapResult, ReplayMeta, Role, Rule, RuleOverride, View } from "@/lib/types";
+import type { AgentState, FeedKind, FloorChoice, Incident, InitMsg, Instance, InvAction, Place, QueueMapResult, ReplayMeta, Role, Rule, RuleOverride, View } from "@/lib/types";
 import type { OverridePatch } from "@/lib/engine/overrides";
 import { pauseAlerts } from "./alerts";
 import { deniedOf } from "./signIn";
@@ -57,6 +57,11 @@ export const api = {
     await connect();
     return res;
   },
+  /**
+   * What the floor switcher offers, read without the stream: the starting and no-access pages have none. `floor` is
+   * null when the person is not let in (they then have no orgs to switch to).
+   */
+  floors: () => call<{ floor: FloorChoice | null; orgs: InitMsg["orgs"]; canPrivateFloors: boolean }>("/api/floor"),
   /** Demo floor: move the cue agent to their next strike ("next") or pick a fresh one ("reset"). */
   async demoCue(action: "next" | "reset") {
     const res = await post<{ cueAgent: string | null; strikes: number }>("/api/demo/cue", { action });

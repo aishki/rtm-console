@@ -8,14 +8,20 @@ const m = vi.hoisted(() => ({
   connected: ["commercial"] as string[],
   running: {} as Record<string, unknown>,
   saveFails: false,
+  lenient: null as unknown,
+  privates: new Set<string>(),
 }));
 vi.mock("@/lib/server/guard", async () => ({
   ...(await vi.importActual<object>("@/lib/server/guard")),
   signedIn: async () => m.session,
 }));
+vi.mock("@/lib/server/session", () => ({ readSession: async () => m.lenient }));
 vi.mock("@/lib/server/runtime", () => ({
   connectedOrgs: () => m.connected,
   orgRuntime: (org: string) => m.running[org],
+  hasPrivateFloor: (sid: string, kind: string) => m.privates.has(`${sid} ${kind}`),
+  dropPrivateFloor: (sid: string, kind: string) => m.calls.push(`drop ${sid} ${kind}`),
+  dropPrivateFloors: (sid: string) => m.calls.push(`drop ${sid} all`),
   privateFloor: (sid: string, kind: string, seedOrg?: string) => {
     m.calls.push(`private ${sid} ${kind} ${seedOrg}`);
     return { feed: { kind }, engine: { S: { agents: [] } } };
@@ -31,7 +37,7 @@ vi.mock("@/lib/server/store", () => ({
   }),
 }));
 
-import { POST } from "@/app/api/floor/route";
+import { GET, POST } from "@/app/api/floor/route";
 import { onSessionFloorChange } from "./floor";
 
 const choose = (floor: unknown) => POST(new Request("http://x/api/floor", { method: "POST", body: JSON.stringify({ floor }) }));
@@ -52,6 +58,8 @@ beforeEach(() => {
   m.connected = ["commercial"];
   m.running = { commercial: { feed: { kind: "gencloud" }, genesysOrg: "commercial", engine: { S: { agents: [] } } } };
   m.saveFails = false;
+  m.lenient = null;
+  m.privates = new Set();
 });
 
 describe("POST /api/floor", () => {
@@ -65,6 +73,11 @@ describe("POST /api/floor", () => {
     expect(mine).toHaveBeenCalledTimes(1);
     expect(theirs).not.toHaveBeenCalled();
     offA(); offB();
+  });
+
+  it("drops this session's own simulator and demo floor once it chooses an org", async () => {
+    expect((await choose("gbd")).status).toBe(200);
+    expect(m.calls).toEqual(["save sid-a gbd", "drop sid-a all", "audit agent AG10001 gbd"]);
   });
 
   it("answers an org's summary, or why it shows nothing yet", async () => {
@@ -99,6 +112,43 @@ describe("POST /api/floor", () => {
     expect(res.status).toBe(503);
     expect(mine).not.toHaveBeenCalled();
     expect(m.calls.some(c => c.startsWith("audit"))).toBe(false);
+    expect(m.calls.some(c => c.startsWith("drop"))).toBe(false);
     off();
+  });
+
+  it("stops a private floor it has just started when the choice cannot be saved, but not one that was already running", async () => {
+    m.saveFails = true;
+    expect((await choose("sim")).status).toBe(503);
+    expect(m.calls).toEqual(["private sid-a sim commercial", "drop sid-a sim"]);
+    m.calls = [];
+    m.privates.add("sid-a demo");
+    expect((await choose("demo")).status).toBe(503);
+    expect(m.calls).toEqual(["private sid-a demo commercial"]);
+  });
+});
+
+describe("GET /api/floor", () => {
+  const get = () => GET();
+
+  it("gives the switcher the floor viewed, the person's orgs (connected: has a token) and whether private floors are open to them", async () => {
+    m.lenient = admin;
+    const res = await get();
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({
+      floor: "commercial",
+      orgs: [{ org: "commercial", role: "admin", connected: true }, { org: "gbd", role: "admin", connected: false }, { org: "specialty", role: "admin", connected: false }],
+      canPrivateFloors: true,
+    });
+    m.lenient = lead;
+    expect(await (await get()).json()).toEqual({ floor: "gbd", orgs: [{ org: "gbd", role: "tl", connected: false }], canPrivateFloors: false });
+  });
+
+  it("answers while a person is not let in (nothing to switch to), and 401 when nobody is signed in", async () => {
+    m.lenient = { denied: "starting" };
+    const res = await get();
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ floor: null, orgs: [], canPrivateFloors: false });
+    m.lenient = null;
+    expect((await get()).status).toBe(401);
   });
 });

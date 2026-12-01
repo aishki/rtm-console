@@ -6,12 +6,14 @@ import { DEV_TOOLS } from "@/lib/client/devSettings";
 import { usePerms } from "@/lib/client/hooks";
 import { connect, disconnect, useConsole } from "@/lib/client/store";
 import { TABS } from "@/lib/ui/palette";
-import { signOut } from "@/lib/client/api";
+import { api, signOut } from "@/lib/client/api";
 import { DENIED_TEXT, type DeniedKind } from "@/lib/client/signIn";
 import { PurpleButton } from "@/components/ui/buttons";
 import { BitsLogo, CarelonLogo } from "@/components/ui/LogoLockup";
+import type { FloorChoice } from "@/lib/types";
 import { ContextBar } from "./ContextBar";
 import { DevBar } from "./DevBar";
+import { FloorSwitcher } from "./FloorSwitcher";
 import { Navbar } from "./Navbar";
 import { NudgePopup } from "./NudgePopup";
 import { useDemoKeys } from "@/lib/client/demoKeys";
@@ -36,9 +38,42 @@ function Footer() {
 }
 
 /**
- * Signed in but not let onto the floor: the server's text full-page, instead of the console. No access offers Sign out
- * (a shared PC needs the next person to get in). The store tries again every 15 seconds while the floor is starting
- * and every minute when the person is not on it, and the console comes back once they are let in.
+ * The floor switcher on the starting and no-access pages, read from GET /api/floor (there is no stream): someone
+ * viewing an org that has not started (an Admin who chose one without a token, say) can switch away. A floor that
+ * still shows nothing says why under the switcher; a floor that lets them in brings the console back.
+ */
+function DeniedFloorSwitcher() {
+  const [info, setInfo] = useState<Awaited<ReturnType<typeof api.floors>> | null>(null);
+  const [message, setMessage] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    api.floors().then(r => { if (live) setInfo(r); }).catch(() => {});
+    return () => { live = false; };
+  }, []);
+  if (!info) return null;
+  const choose = async (floor: FloorChoice) => {
+    setMessage(null);
+    try {
+      const res = await api.setFloor(floor);
+      setMessage(res.notice);
+    } catch (e) {
+      setMessage(e instanceof Error ? e.message : "That did not go through. Try again.");
+    }
+    setInfo(await api.floors().catch(() => info));
+  };
+  return (
+    <div className="flex flex-col items-center gap-2">
+      <FloorSwitcher floor={info.floor} orgs={info.orgs} canPrivateFloors={info.canPrivateFloors} onChoose={choose} />
+      {message && <p className="m-0 text-[13px] text-muted">{message}</p>}
+    </div>
+  );
+}
+
+/**
+ * Signed in but not let onto the floor: the server's text full-page, instead of the console, with the floor switcher
+ * (when there is another floor to choose) and Sign out (a shared PC needs the next person to get in). The store tries
+ * again every 15 seconds while the floor is starting and every minute when the person is not on it, and the console
+ * comes back once they are let in.
  */
 function DeniedPage({ kind }: { kind: DeniedKind }) {
   const [leaving, setLeaving] = useState(false);
@@ -47,9 +82,8 @@ function DeniedPage({ kind }: { kind: DeniedKind }) {
       <CarelonLogo height={22} />
       <div className="panel flex w-full max-w-[480px] flex-col items-center gap-5 px-7 py-8">
         <p role="alert" className="m-0 text-base leading-normal text-strong">{DENIED_TEXT[kind]}</p>
-        {kind === "no-access" && (
-          <PurpleButton disabled={leaving} onClick={() => { setLeaving(true); void signOut(); }}>{leaving ? "Signing out…" : "Sign out"}</PurpleButton>
-        )}
+        <DeniedFloorSwitcher />
+        <PurpleButton disabled={leaving} onClick={() => { setLeaving(true); void signOut(); }}>{leaving ? "Signing out…" : "Sign out"}</PurpleButton>
       </div>
     </main>
   );

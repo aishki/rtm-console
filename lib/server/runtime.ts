@@ -408,13 +408,16 @@ export function privateFloor(sid: string, kind: "sim" | "demo", seedOrg?: OrgId)
 
 export const hasPrivateFloor = (sid: string, kind: "sim" | "demo"): boolean => registry.privates.has(privateKey(sid, kind));
 
-/** Stop a session's simulator and demo floor (sign-out, session end). */
+/** Stop one of a session's private floors, if it runs. */
+export function dropPrivateFloor(sid: string, kind: "sim" | "demo"): void {
+  const key = privateKey(sid, kind);
+  registry.privates.get(key)?.stop();
+  registry.privates.delete(key);
+}
+
+/** Stop a session's simulator and demo floor (sign-out, session end, choosing an org). */
 export function dropPrivateFloors(sid: string): void {
-  for (const kind of ["sim", "demo"] as const) {
-    const key = privateKey(sid, kind);
-    registry.privates.get(key)?.stop();
-    registry.privates.delete(key);
-  }
+  for (const kind of ["sim", "demo"] as const) dropPrivateFloor(sid, kind);
 }
 
 /** Stop the private floors of every session that has ended (the five-minute purge): `alive` says whether a session still exists. */

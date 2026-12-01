@@ -9,13 +9,13 @@ import { alertState, enableAlerts, pauseAlerts, syncAlerts, useAlertState } from
 import { api, attempt } from "@/lib/client/api";
 import { type DevSwitch, loadDevSettings, useDevSettings } from "@/lib/client/devSettings";
 import { useConsole } from "@/lib/client/store";
-import { ORGS, type OrgId, orgOf } from "@/lib/orgs";
+import { chosenMessage } from "@/lib/client/floorMenu";
+import { ORGS, type OrgId } from "@/lib/orgs";
 import type { AgentState, Role } from "@/lib/types";
 import { Select, type SelectOption } from "@/components/ui/Select";
 import { PersonSearch } from "./PersonSearch";
 
 const ROLE_OPTIONS: SelectOption<Role>[] = ROLES.map(([value, label]) => ({ value, label }));
-/** Each Genesys org's live feed, then the simulator. */
 /** A data source choice: a Genesys org's live feed, the simulator or the demo floor. */
 type Choice = OrgId | "sim" | "demo";
 const SOURCES: { id: Choice; label: string; hint: string; dot: string }[] = [
@@ -75,29 +75,23 @@ function ViewAs() {
   );
 }
 
-/** The floor this session views: one of the person's orgs, or (Admins only) their own simulator or demo floor. */
+/** The floor this session views (as the header's switcher): one of the person's orgs, or (Admins only) their own simulator or demo floor. Only this session changes. */
 function DataSource() {
   const ready = useConsole(s => s.status === "ready");
   const source = useConsole(s => s.feed);
-  const shown = useConsole(s => s.genesysOrg);
+  const floor = useConsole(s => s.floor);
   const orgs = useConsole(s => s.orgs);
   const canPrivate = useConsole(s => s.canPrivateFloors);
   const isReplay = useConsole(s => s.mode === "replay");
   const toast = useConsole(s => s.toast);
   const cueAgent = useConsole(s => s.cueAgent);
   if (!ready || isReplay || source === "csv") return null;
-  const isOn = (id: Choice) => (id === "sim" || id === "demo" ? source === id : source === "gencloud" && shown === id);
+  const isOn = (id: Choice) => id === floor;
   const allowed = (id: Choice) => (id === "sim" || id === "demo" ? canPrivate : orgs.some(o => o.org === id));
   const pick = async (id: Choice) => {
     if (isOn(id)) return;
     const res = await attempt(api.setFloor(id));
-    if (!res) return;
-    if (res.genesysOrg) {
-      const o = orgOf(res.genesysOrg);
-      toast("info", `Live feed: ${o.name}`, res.notice ?? `Genesys ${o.region}. The first time, agent states take a few minutes to load.`);
-    } else if (res.feed === "demo") toast("info", "Demo floor is on", "The queues and teams are real; every person and everything they do is invented. Nothing is saved, and only you see it.");
-    else if (res.realNames) toast("info", "Simulation is on", "Team and agent names are real. Every state change, call-out and incident is invented.");
-    else toast("info", "Simulation is on", "No Genesys roster was available, so the sample teams and names are in use.");
+    if (res) toast("info", ...chosenMessage(res));
   };
   return (
     <div className="flex items-center gap-2">
