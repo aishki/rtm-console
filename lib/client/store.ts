@@ -8,12 +8,16 @@ import type { OrgId } from "@/lib/orgs";
 import type { AgentLeads, AgentView, FeedKind, Incident, InitMsg, Instance, NudgeEvent, PeopleDirectory, Queue, QueueCounts, ReplayMeta, Rule, StreamMsg, Role, Team, ToastKind, View } from "@/lib/types";
 import { alertWhileHidden, pauseAlerts, syncAlerts } from "./alerts";
 import { devOn } from "./devSettings";
+import { type DeniedKind, deniedOf } from "./signIn";
 
 export interface ToastItem { id: number; kind: ToastKind; title: string; body: string }
 
 interface ConsoleState {
-  /** connecting: no snapshot yet. unauthorized: nobody is signed in. */
-  status: "connecting" | "ready" | "unauthorized";
+  /**
+   * connecting: no snapshot yet. unauthorized: nobody is signed in (the browser is on its way to sign-in).
+   * no-access / starting: signed in, but not let onto the floor, or the floor is still loading.
+   */
+  status: "connecting" | "ready" | "unauthorized" | DeniedKind;
   view: View | null;
   /** Teams in the viewer's span. */
   org: Team[];
@@ -129,6 +133,28 @@ function apply(msg: StreamMsg) {
 let source: EventSource | null = null;
 /** Bumped on every connect/disconnect so a superseded connect() never opens a second stream. */
 let attempt = 0;
+let retry: ReturnType<typeof setTimeout> | null = null;
+
+/** While the floor is still loading, try again this often. */
+const STARTING_RETRY_MS = 15_000;
+/** A stream the server closed (a restart, a session that ended): check again after this long. */
+const CLOSED_RETRY_MS = 5_000;
+
+/** Nobody is signed in: go to the sign-in screen, which brings the person back here afterwards. */
+export function toSignIn(): void {
+  disconnect();
+  useConsole.setState({ status: "unauthorized" });
+  // A full page load on purpose: after signing in, the console starts again with an empty store.
+  // eslint-disable-next-line @next/next/no-location-assign-relative-destination
+  window.location.assign(`/?next=${encodeURIComponent(window.location.pathname + window.location.search)}`);
+}
+
+/** Signed in but not let onto the floor. While the floor is starting, keep trying every 15 seconds. */
+export function denied(kind: DeniedKind): void {
+  disconnect();
+  useConsole.setState({ status: kind });
+  if (kind === "starting") retry = setTimeout(() => void connect(), STARTING_RETRY_MS);
+}
 
 /** Open the server stream. The browser reconnects by itself and gets a fresh snapshot each time. */
 export async function connect(): Promise<void> {
@@ -136,13 +162,29 @@ export async function connect(): Promise<void> {
   const mine = attempt;
   const res = await fetch("/api/session").catch(() => null);
   if (mine !== attempt) return;
-  if (res?.status === 401) { useConsole.setState({ status: "unauthorized" }); return; }
-  source = new EventSource("/api/stream");
-  source.onmessage = e => apply(JSON.parse(e.data) as StreamMsg);
+  if (res?.status === 401) return toSignIn();
+  if (res && !res.ok) {
+    const body = (await res.json().catch(() => ({}))) as { error?: unknown };
+    if (mine !== attempt) return;
+    const kind = deniedOf(res.status, body.error);
+    if (kind) return denied(kind);
+  }
+  if (useConsole.getState().status !== "ready") useConsole.setState({ status: "connecting" });
+  const es = new EventSource("/api/stream");
+  source = es;
+  es.onmessage = e => apply(JSON.parse(e.data) as StreamMsg);
+  // A network drop reconnects by itself. A refusal (401, 403, 503) closes the stream for good: ask /api/session why.
+  es.onerror = () => {
+    if (es !== source || es.readyState !== EventSource.CLOSED) return;
+    source = null;
+    retry = setTimeout(() => void connect(), CLOSED_RETRY_MS);
+  };
 }
 
 export function disconnect(): void {
   attempt++;
+  if (retry) clearTimeout(retry);
+  retry = null;
   source?.close();
   source = null;
 }

@@ -1,10 +1,11 @@
 "use client";
 
+import { useState } from "react";
 import { clock } from "@/lib/engine/format";
 import { floorZoneAbbr } from "@/lib/floorTime";
 import { ROLE_LABEL } from "@/lib/engine/rules";
 import { enableAlerts, useAlertState } from "@/lib/client/alerts";
-import { api, attempt } from "@/lib/client/api";
+import { api, attempt, signOut } from "@/lib/client/api";
 import { usePerms } from "@/lib/client/hooks";
 import { useConsole } from "@/lib/client/store";
 import { useDevSettings } from "@/lib/client/devSettings";
@@ -43,9 +44,25 @@ function useFeedPill() {
   return { bg: "#D9F5F5", fg: "#028283", dot: "#00BBBA", text: `Live feed · ${where}` };
 }
 
+/** The signed-in person (their own name, whoever they are viewing as) and Sign out. */
+function SignedIn() {
+  const me = useConsole(s => s.me);
+  const [leaving, setLeaving] = useState(false);
+  if (!me) return null;
+  return (
+    <div className="flex items-center gap-3">
+      <span aria-hidden="true" className="hidden h-5 w-px bg-hairline md:block" />
+      <span className="text-[13px] font-semibold text-strong" title={me.domainId}>{me.name}</span>
+      <PurpleButton variant="outline" compact disabled={leaving} onClick={() => { setLeaving(true); void signOut(); }}>
+        {leaving ? "Signing out…" : "Sign out"}
+      </PurpleButton>
+    </div>
+  );
+}
+
 /**
- * Under the navbar: who you are viewing as and what that role covers, the desktop-alert opt-in, feed status and
- * shift clock. The developer controls (View as, data source, notification switches) live in the dev bar above.
+ * Under the navbar: who you are viewing as and what that role covers, the desktop-alert opt-in, feed status,
+ * shift clock, and the signed-in person with Sign out. The developer controls (View as, data source, notification switches) live in the dev bar above.
  */
 export function ContextBar() {
   const view = useConsole(s => s.view);
@@ -105,6 +122,7 @@ export function ContextBar() {
         <span className="num text-base font-semibold">{ready ? clock(t) : "--:--:--"}</span>
         <span className="text-[13px] font-semibold text-muted" title="US Eastern time">{floorZoneAbbr(new Date(), "America/New_York")}</span>
       </div>
+      <SignedIn />
     </div>
   );
 }

@@ -6,7 +6,10 @@ import { DEV_TOOLS } from "@/lib/client/devSettings";
 import { usePerms } from "@/lib/client/hooks";
 import { connect, disconnect, useConsole } from "@/lib/client/store";
 import { TABS } from "@/lib/ui/palette";
-import { BitsLogo } from "@/components/ui/LogoLockup";
+import { signOut } from "@/lib/client/api";
+import { DENIED_TEXT, type DeniedKind } from "@/lib/client/signIn";
+import { PurpleButton } from "@/components/ui/buttons";
+import { BitsLogo, CarelonLogo } from "@/components/ui/LogoLockup";
 import { ContextBar } from "./ContextBar";
 import { DevBar } from "./DevBar";
 import { Navbar } from "./Navbar";
@@ -32,6 +35,22 @@ function Footer() {
   );
 }
 
+/**
+ * Signed in but not let onto the floor: the server's text full-page, instead of the console. No access offers Sign out
+ * (a shared PC needs the next person to get in); while the floor is starting the store tries again every 15 seconds.
+ */
+function DeniedPage({ kind }: { kind: DeniedKind }) {
+  return (
+    <main className="flex min-h-dvh flex-col items-center justify-center gap-6 bg-page px-4 text-center text-ink">
+      <CarelonLogo height={22} />
+      <div className="panel flex w-full max-w-[480px] flex-col items-center gap-5 px-7 py-8">
+        <p role="alert" className="m-0 text-base leading-normal text-strong">{DENIED_TEXT[kind]}</p>
+        {kind === "no-access" && <PurpleButton onClick={() => void signOut()}>Sign out</PurpleButton>}
+      </div>
+    </main>
+  );
+}
+
 /** Layout chrome plus the live connection. Pages render only for roles that may open them. */
 export function ConsoleShell({ children }: { children: ReactNode }) {
   const status = useConsole(s => s.status);
@@ -48,6 +67,8 @@ export function ConsoleShell({ children }: { children: ReactNode }) {
   const fallback = perms && !allowed ? TABS.find(t => t.id === perms.tabs[0])?.href : undefined;
   useEffect(() => { if (fallback) router.replace(fallback); }, [fallback, router]);
 
+  if (status === "no-access" || status === "starting") return <DeniedPage kind={status} />;
+
   return (
     <div className="flex min-h-screen flex-col bg-page text-sm text-ink">
       <header className="sticky top-0 z-40 bg-white">
@@ -57,12 +78,8 @@ export function ConsoleShell({ children }: { children: ReactNode }) {
         <ContextBar />
       </header>
       <main className="flex min-w-0 flex-1 flex-col gap-6 px-4 pb-10 pt-6 sm:px-8">
-        {status === "unauthorized" ? (
-          <div className="panel mx-auto mt-10 max-w-[560px] p-7 text-center">
-            <h1 className="panel-title">Sign-in required</h1>
-            <p className="mb-0 mt-2 leading-normal text-muted">Your role and span come from single sign-on, which is not connected in this environment.</p>
-          </div>
-        ) : allowed ? children : null}
+        {/* Nobody signed in: the store is already sending the browser to the sign-in screen. */}
+        {status !== "unauthorized" && allowed ? children : null}
       </main>
       <Footer />
       <ToastStack />
