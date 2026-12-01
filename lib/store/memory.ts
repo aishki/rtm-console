@@ -15,9 +15,9 @@ export function memoryStore(opts: { dir?: string | null } = {}): Store {
   const sessions = new Map<string, SessionRow>();
   // Only to know which subscriptions go with a session; the app keeps its own copy for sending.
   const subs = new Map<string, SavedSubscription>();
-  const dropSubscriptions = (ended: (sessionHash: string) => boolean): string[] => {
+  const dropSubscriptions = (ended: (sessionHash: string) => boolean, orphans = false): string[] => {
     const gone: string[] = [];
-    for (const [endpoint, s] of subs) if (s.sessionHash !== null && ended(s.sessionHash)) { subs.delete(endpoint); gone.push(endpoint); }
+    for (const [endpoint, s] of subs) if (s.sessionHash === null ? orphans : ended(s.sessionHash)) { subs.delete(endpoint); gone.push(endpoint); }
     return gone;
   };
   return {
@@ -64,7 +64,8 @@ export function memoryStore(opts: { dir?: string | null } = {}): Store {
     async purgeSessions(now) {
       const ended = new Set<string>();
       for (const [h, s] of sessions) if (s.expiresAt <= now) { sessions.delete(h); ended.add(h); }
-      return dropSubscriptions(h => ended.has(h));
+      // Orphans too: no session recorded, or one that is gone.
+      return dropSubscriptions(h => ended.has(h) || !sessions.has(h), true);
     },
     flush: async () => {},
     close: async () => {},

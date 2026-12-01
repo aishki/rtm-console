@@ -40,9 +40,21 @@ describe("memory store sessions", () => {
     s.subscriptionSaved(sub("a2", "a"));
     s.subscriptionSaved(sub("o1", "old"));
     s.subscriptionSaved(sub("none", null));
-    expect(await s.purgeSessions(t0)).toEqual(["https://fcm.googleapis.com/o1"]);
+    expect(await s.purgeSessions(t0)).toEqual(["https://fcm.googleapis.com/o1", "https://fcm.googleapis.com/none"]);
     expect(await s.deleteSession("a")).toEqual(["https://fcm.googleapis.com/a1", "https://fcm.googleapis.com/a2"]);
     expect(await s.deleteSession("a")).toEqual([]);
+  });
+
+  it("sweeps subscriptions with no session: a null hash and a hash with no session", async () => {
+    const s = memoryStore({ dir: null });
+    const sub = (n: string, sessionHash: string | null) => ({ sub: { endpoint: `https://fcm.googleapis.com/${n}`, keys: { p256dh: "k", auth: "a" } }, domainId: "AG12345", sessionHash });
+    await s.createSession(row("live", later));
+    s.subscriptionSaved(sub("kept", "live"));
+    s.subscriptionSaved(sub("orphan", "no-such-session"));
+    s.subscriptionSaved(sub("null", null));
+    expect(await s.purgeSessions(t0)).toEqual(["https://fcm.googleapis.com/orphan", "https://fcm.googleapis.com/null"]);
+    expect(await s.purgeSessions(t0)).toEqual([]);
+    expect(await s.deleteSession("live")).toEqual(["https://fcm.googleapis.com/kept"]);
   });
 
   it("purges only the expired ones", async () => {

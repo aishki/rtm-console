@@ -597,12 +597,13 @@ describe.skipIf(!url)("PostgreSQL: migrations and the store", () => {
     await store.createSession(row("h-new", later));
     store.subscriptionSaved(sub("old", "h-old"));
     store.subscriptionSaved(sub("new", "h-new"));
-    expect(await store.purgeSessions(t0)).toEqual([sub("old", null).sub.endpoint]);
+    store.subscriptionSaved(sub("nohash", null));
+    // The expired session's subscription goes, and so do those with no session: null, or "h-other" which has none.
+    expect((await store.purgeSessions(t0)).sort()).toEqual(["nohash", "old", "other"].map(n => sub(n, null).sub.endpoint).sort());
     const left = await db.selectFrom("app_session").select("session_hash").execute();
     expect(left.map(r => r.session_hash)).toEqual(["h-new"]);
-    // Only the subscriptions of ended sessions went; one whose session this table never held stays.
     const kept = await db.selectFrom("push_subscription").select("session_hash").orderBy("session_hash").execute();
-    expect(kept.map(r => r.session_hash)).toEqual(["h-new", "h-other"]);
+    expect(kept.map(r => r.session_hash)).toEqual(["h-new"]);
     await store.close().catch(() => {});
   });
 

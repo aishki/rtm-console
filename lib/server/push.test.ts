@@ -25,7 +25,7 @@ const ROSTER: RosterAgent[] = [
   { uid: "u-ann", name: "Lee, Ann - AG10001", team: "Team Alpha", state: "avail" },
   { uid: "u-bo", name: "Tan, Bo - AG10002", team: "Team Alpha", state: "avail" },
 ];
-const LISTS = { admins: new Set(["AG99999"]), seniors: new Set<string>() };
+const LISTS = { admins: new Set(["AG99999"]), seniors: new Set(["AG88888"]) };
 
 function floor(roster: RosterAgent[] = ROSTER) {
   const engine = createEngine({}, { year: () => 2026 });
@@ -59,6 +59,14 @@ describe("notesFor", () => {
     expect(r?.view).toEqual({ role: "admin", who: null });
     expect(r?.notes.map(n => n.n)).toEqual([7]);
   });
+  it("gives a Senior Leader (who is null) the floor toast", () => {
+    const r = notesFor(floor(), { sub: sub("admin"), domainId: "AG88888", sessionHash: "s" }, batch, LISTS);
+    expect(r?.view).toEqual({ role: "senior", who: null });
+    expect(r?.notes.map(n => n.n)).toEqual([7]);
+  });
+  it("sends nothing to a subscription with no session", () => {
+    expect(notesFor(floor(), { sub: sub("ann"), domainId: "AG10001", sessionHash: null }, batch, LISTS)).toBeNull();
+  });
   it("skips someone not on the floor, and everyone while the floor is starting", () => {
     expect(notesFor(floor(), { sub: sub("ghost"), domainId: "AG77777", sessionHash: "s" }, batch, LISTS)).toBeNull();
     expect(notesFor(floor([]), { sub: sub("ann"), domainId: "AG10001", sessionHash: "s" }, batch, LISTS)).toBeNull();
@@ -86,6 +94,22 @@ describe("pushBatch", () => {
     pushBatch(floor(), batch);
     await settle();
     expect(sent()).toEqual([]);
+  });
+
+  it("notes a delivery once, until the browser is forgotten", async () => {
+    const noted = vi.spyOn(store(), "subscriptionDelivered");
+    saveSubscription(me("AG10001"), "s1", sub("ann"));
+    pushBatch(floor(), batch);
+    await settle();
+    pushBatch(floor(), batch);
+    await settle();
+    expect(noted).toHaveBeenCalledTimes(1);
+    forgetSubscriptions([point("ann")]);
+    saveSubscription(me("AG10001"), "s1", sub("ann"));
+    pushBatch(floor(), batch);
+    await settle();
+    expect(noted).toHaveBeenCalledTimes(2);
+    noted.mockRestore();
   });
 
   it("sends nothing while the floor is starting", async () => {

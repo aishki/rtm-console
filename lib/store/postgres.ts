@@ -499,7 +499,9 @@ export function postgresStore(db: Kysely<DB>, opts: { foldMs?: number; log?: (ms
         const ended = tx.selectFrom("app_session").select("session_hash").where("expires_at", "<=", now);
         const gone = await tx.deleteFrom("push_subscription").where("session_hash", "in", ended).returning("endpoint").execute();
         await tx.deleteFrom("app_session").where("expires_at", "<=", now).execute();
-        return gone.map(r => r.endpoint);
+        // Orphans: no session recorded, or one that is gone (a save that raced a sign-out).
+        const orphans = await sql<{ endpoint: string }>`DELETE FROM push_subscription WHERE session_hash IS NULL OR NOT EXISTS (SELECT 1 FROM app_session s WHERE s.session_hash = push_subscription.session_hash) RETURNING endpoint`.execute(tx);
+        return [...gone, ...orphans.rows].map(r => r.endpoint);
       });
     },
 

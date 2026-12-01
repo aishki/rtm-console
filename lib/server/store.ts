@@ -30,9 +30,9 @@ export async function boot(): Promise<void> {
   scheduleSessionPurge(s);
 }
 
-const PURGE_MS = 60 * 60_000;
+const PURGE_MS = 5 * 60_000;
 
-/** Delete ended sessions now and every hour after. Once per process; a failure is logged and tried again next hour. */
+/** Delete ended sessions, and the push subscriptions left without one, now and every five minutes after. Once per process; a failure is logged and tried again at the next run. */
 function scheduleSessionPurge(s: Store): void {
   if (g.__rtmPurge) return;
   const purge = () => {

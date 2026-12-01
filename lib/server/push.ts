@@ -61,7 +61,7 @@ export function removeSubscription(endpoint: string): void {
 
 /** Stop sending to these browsers. The store has already deleted them, along with the session they belonged to. */
 export function forgetSubscriptions(endpoints: string[]): void {
-  for (const e of endpoints) subs().delete(e);
+  for (const e of endpoints) { subs().delete(e); lastNoted.delete(e); }
 }
 
 /** Each browser's last recorded delivery, so a busy floor records at most one every few minutes per browser. */
@@ -93,6 +93,8 @@ function send(sub: PushSubscription, note: AlertNote, log?: { view: View; level:
  * or it is still starting: nothing is sent.
  */
 export function notesFor(S: EngineState, entry: Entry, batch: Batch, lists: { admins: Set<string>; seniors: Set<string> }): { view: View; notes: AlertNote[] } | null {
+  // No session behind it: nothing says who it belongs to, so nothing is sent (the purge removes it).
+  if (entry.sessionHash === null) return null;
   const view = identify(S, entry.domainId, lists);
   if (!view || view === "starting") return null;
   const notes = alertsFor(
