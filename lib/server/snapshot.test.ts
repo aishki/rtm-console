@@ -2,7 +2,8 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { teamLines } from "@/lib/feed/teamLines";
 import path from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import * as shared from "./tickShared";
 import { createEngine } from "@/lib/engine/engine";
 import type { Team, View } from "@/lib/types";
 import type { Runtime } from "./runtime";
@@ -12,6 +13,12 @@ import { type Since, initIdentity, initMsg, newSent, tickMsg } from "./snapshot"
 import { emptyData, mergeMsg } from "@/lib/client/merge";
 import { canViewAs } from "./session";
 import { peopleFor } from "@/lib/engine/scope";
+
+// Real implementations, wrapped so a test can see whether a snapshot used the per-batch indexes.
+vi.mock("./tickShared", async orig => {
+  const m = await orig<typeof import("./tickShared")>();
+  return { ...m, incidentsPrint: vi.fn(m.incidentsPrint), agentByUid: vi.fn(m.agentByUid), incidentsByAgent: vi.fn(m.incidentsByAgent) };
+});
 
 const ORG: Team[] = [
   { team: "Team Alpha", tl: "Rina Velasco", mgr: "Ava Santiago", lob: "PAP Intake" },
@@ -327,6 +334,22 @@ describe("an agent view without a person", () => {
       expect(msg.ledger).toEqual([]);
       expect(msg.agents ?? []).toEqual([]);
       expect(msg.incidents ?? []).toEqual([]);
+    }
+  });
+});
+
+describe("a first snapshot", () => {
+  it("skips the per-batch whole-floor work, and the first tick after it sends no incidents", () => {
+    const { rt, now } = setup();
+    const spies = [shared.incidentsPrint, shared.agentByUid, shared.incidentsByAgent] as unknown as { mockClear(): void; mock: { calls: unknown[] } }[];
+    for (const view of [ADMIN, { role: "agent", who: "u-amara" }] as View[]) {
+      spies.forEach(f => f.mockClear());
+      const sent = newSent();
+      const snap = tickMsg(rt, view, null, { toasts: [], nudges: [] }, sent);
+      expect(spies.map(f => f.mock.calls.length)).toEqual([0, 0, 0]);
+      if (view.role === "agent") expect(snap.agents?.map(a => a.id)).toEqual([0]);
+      const tick = tickMsg(rt, view, now(), { toasts: [], nudges: [] }, sent);
+      expect(tick.incidents).toBeUndefined();
     }
   });
 });

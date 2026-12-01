@@ -475,6 +475,7 @@ describe("scoping", () => {
     expect(scopeLedger(e.S, nobody, e.S.ledger)).toEqual([]);
     expect(scopeAgents(e.S, nobody)).toEqual([]);
     expect(scopeIncidents(e.S, nobody, e.S.incidents)).toEqual([]);
+    expect(canAck(e.S, nobody, floorCall)).toBe(false);
   });
 
   it("scopes incidents", () => {
