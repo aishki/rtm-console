@@ -98,7 +98,7 @@ New PostgreSQL table `app_session` (Kysely migration):
 | `ip`, `user_agent` | text | for the audit trail |
 
 - Cookie `rtm_session`: 32 random bytes, base64url, `HttpOnly`, `SameSite=Lax`, `Secure` behind HTTPS (same test as `unlock`), `Path=/`, `Max-Age` 12 h. Fixed expiry; no sliding.
-- **Re-check:** at most every 5 minutes per session, the server re-reads `associates` and `associatecredentials`. The session ends if the associate is no longer active, is disabled, or `passwordChangedAt` is later than `created_at` (cgsone ends sessions on a password change too). If CGSAuth cannot be reached the check is skipped (fail open), as cgsone does.
+- **Re-check:** at most every 5 minutes per session, the server re-reads `associates` and `associatecredentials`. The session ends if the associate is no longer active, is disabled, or `passwordChangedAt` differs from the value seen at sign-in (kept on the session as `pwd_changed_at`; the same stamp comparison cgsone uses, so clock skew between servers does not matter). If CGSAuth cannot be reached the check is skipped (fail open), as cgsone does.
 - **Sign-out** (`POST /api/logout`) deletes the row and clears the cookie. Expired rows are deleted at start-up and once an hour.
 - **`readSession()`** returns `{ sid, view, domainId }` where `sid` is the session hash (so replays stay private per session, as `runtimeFor(sid)` needs) and `view` comes from the role rules above.
 - **Proxy:** `proxy.ts` runs on the edge-style proxy, which cannot query PostgreSQL. It checks only that a well-formed `rtm_session` cookie is present: pages without one redirect to `/?next=…`, APIs answer 401. The real check is in `readSession()` on every route, as `authorize()` already does.
