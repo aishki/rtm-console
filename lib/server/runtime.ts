@@ -42,6 +42,8 @@ export interface Runtime {
   /** The agent's latest nudge while it is still unacknowledged: shown again when they open the console. */
   /** The agent's (by uid) last nudge, while its call-out is still open. */
   pendingNudge(agentId: string): NudgeEvent | null;
+  /** The nudge instance `n` raised, as the agent saw it, while it is open; undefined after a restart, or for a call-out that nudged nobody. */
+  nudgeOf(n: number): NudgeEvent | undefined;
   /** Drop the feed's connection and open a fresh one. The engine's floor, ledger and strikes are kept. */
   restartFeed(): void;
   /** The Genesys org a Gencloud floor watches. */
@@ -65,6 +67,9 @@ const MAX_REPLAYS = 8;
 function createRuntime(kind: Runtime["kind"], rules: Rule[], speed: number, engineOpts: Omit<EngineOptions, "rules">, makeFeed: (engine: Engine) => FeedSource, prepare: (engine: Engine, feed: FeedSource) => void, afterTick?: (engine: Engine) => void, paused?: () => boolean): Runtime {
   const listeners = new Set<Listener>();
   const lastNudge = new Map<string, NudgeEvent>();
+  // Every nudge still open, by instance: an agent can have several, and the desktop app shows each one.
+  const nudges = new Map<number, NudgeEvent>();
+  let sincePrune = 0;
   let batch: Batch = { toasts: [], nudges: [] };
   const engine = createEngine({ toast: e => batch.toasts.push(e), nudge: e => batch.nudges.push(e) }, { rules, ...engineOpts });
   const feed = makeFeed(engine);
@@ -74,7 +79,13 @@ function createRuntime(kind: Runtime["kind"], rules: Rule[], speed: number, engi
   const publish = () => {
     const out = batch;
     batch = { toasts: [], nudges: [] };
-    for (const e of out.nudges) lastNudge.set(e.agentId, e);
+    for (const e of out.nudges) { lastNudge.set(e.agentId, e); nudges.set(e.n, e); }
+    // Once a minute, forget the nudges whose call-outs were acknowledged.
+    if (nudges.size && ++sincePrune >= 60) {
+      sincePrune = 0;
+      const open = new Set(engine.S.ledger.filter(r => r.status === "open").map(r => r.n));
+      for (const n of nudges.keys()) if (!open.has(n)) nudges.delete(n);
+    }
     for (const fn of listeners) fn(out);
   };
   const step = () => {
@@ -93,6 +104,7 @@ function createRuntime(kind: Runtime["kind"], rules: Rule[], speed: number, engi
       const e = lastNudge.get(agentId);
       return e && engine.S.ledger.some(r => r.n === e.n && r.agentId === agentId && r.status === "open") ? e : null;
     },
+    nudgeOf: n => nudges.get(n),
     restartFeed() { unsubscribe(); unsubscribe = feed.subscribe(engine.ingest); },
     stop() { clearInterval(timer); unsubscribe(); listeners.clear(); },
   };
