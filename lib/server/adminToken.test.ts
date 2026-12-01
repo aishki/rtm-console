@@ -4,15 +4,15 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const m = vi.hoisted(() => ({
   startOrg: vi.fn(), restartGencloud: vi.fn(), orgRuntime: vi.fn(), saveGenesysToken: vi.fn(),
   me: { org: "gbd" as string | null },
+  denied: null as null | "starting" | "no-access",
 }));
 vi.mock("@/lib/server/runtime", () => ({
   startOrg: m.startOrg, restartGencloud: m.restartGencloud, orgRuntime: m.orgRuntime,
   orgApiBase: () => "https://api.example.invalid", gencloudConfig: () => ({ getQueueNames: () => ["Q"] }),
 }));
 vi.mock("@/lib/server/tokenStore", () => ({ saveGenesysToken: m.saveGenesysToken, validAdminSecret: (s: string) => s === "secret" }));
-vi.mock("@/lib/server/guard", async () => ({
-  ...(await vi.importActual<object>("@/lib/server/guard")),
-  signedIn: async () => ({ sid: "s1", me: m.me, floor: "gbd" }),
+vi.mock("@/lib/server/session", () => ({
+  readSession: async () => (m.denied ? { denied: m.denied } : { sid: "s1", me: m.me, floor: "gbd" }),
 }));
 vi.mock("@/lib/feed/GencloudFeed", () => ({
   gencloudClient: () => ({ getWatchedQueues: async () => [{ id: "q" }], readableQueues: async (q: unknown[]) => ({ readable: q, forbidden: [] }) }),
@@ -25,6 +25,7 @@ const post = (body: object) => POST(new Request("http://x/api/admin/token", { me
 beforeEach(() => {
   vi.clearAllMocks();
   m.me.org = "gbd";
+  m.denied = null;
   vi.stubGlobal("fetch", vi.fn(async () => Response.json({ name: "Someone" })));
 });
 
@@ -52,5 +53,14 @@ describe("saving a token", () => {
     m.me.org = null;
     await post({});
     expect(m.saveGenesysToken).toHaveBeenLastCalledWith("commercial", "tok");
+  });
+
+  it("is open to a session not let in yet (no org has a token): the admin secret alone decides", async () => {
+    m.orgRuntime.mockReturnValue(undefined);
+    m.denied = "starting";
+    const res = await post({});
+    expect(res.status).toBe(200);
+    expect(m.saveGenesysToken).toHaveBeenLastCalledWith("commercial", "tok");
+    expect((await post({ secret: "wrong" })).status).toBe(401);
   });
 });

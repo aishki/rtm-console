@@ -1,8 +1,8 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { genesysToken, loadActiveOrg, saveActiveOrg, saveGenesysToken, tokenFile, validAdminSecret } from "./tokenStore";
+import { genesysToken, saveGenesysToken, tokenFile, validAdminSecret } from "./tokenStore";
 
 describe("genesys token store", () => {
   const dirs: string[] = [];
@@ -31,19 +31,6 @@ describe("genesys token store", () => {
 
   it("is undefined with neither a saved token nor GENESYS_TOKEN", () => {
     expect(genesysToken("commercial", tmpDir(), {})).toBeUndefined();
-  });
-});
-
-describe("active org", () => {
-  it("is Commercial until another is saved, and ignores an unknown id", () => {
-    const dir = mkdtempSync(path.join(tmpdir(), "rtm-org-"));
-    try {
-      expect(loadActiveOrg(dir)).toBe("commercial");
-      saveActiveOrg("gbd", dir);
-      expect(loadActiveOrg(dir)).toBe("gbd");
-      writeFileSync(path.join(dir, "genesys-org"), "elsewhere");
-      expect(loadActiveOrg(dir)).toBe("commercial");
-    } finally { rmSync(dir, { recursive: true, force: true }); }
   });
 });
 

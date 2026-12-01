@@ -1,7 +1,8 @@
 import { gencloudClient } from "@/lib/feed/GencloudFeed";
 import type { WatchedQueue } from "@/lib/feed/gencloud/client";
 import { isOrgId, orgOf } from "@/lib/orgs";
-import { deny, readJson, signedIn } from "@/lib/server/guard";
+import { deny, readJson } from "@/lib/server/guard";
+import { readSession } from "@/lib/server/session";
 import { gencloudConfig, orgApiBase, orgRuntime, restartGencloud, startOrg } from "@/lib/server/runtime";
 import { saveGenesysToken, validAdminSecret } from "@/lib/server/tokenStore";
 
@@ -9,24 +10,25 @@ const status = (e: unknown) => Number((e instanceof Error ? e.message : "").matc
 
 /**
  * Replace an org's Genesys bearer token without restarting the server: { secret, token, org? }.
- * `org` defaults to the org the caller is viewing (commercial when they are on none). Guarded by RTM_ADMIN_SECRET rather than the
- * session's role: the proxy only checks that a session cookie is present, and the secret is what
- * limits this to the people who run the server. Before the token is kept, it
+ * `org` defaults to the org the caller is viewing (commercial when they are on none, or not let in yet). Guarded by
+ * RTM_ADMIN_SECRET rather than the session's role: the proxy only checks that a session cookie is present, and the
+ * secret is what limits this to the people who run the server. Before the token is kept, it
  * must do what the feed does first, in that org's region: find the watched queues and read their
  * live numbers. A token Genesys accepts can still fail that, for example another user's saved
  * view (404), the wrong org, or an account without analytics permission (403). Queues in
  * divisions the token may not read are left out, as the feed does, and counted.
  */
 export async function POST(req: Request) {
-  // Not authorize(): the caller's own floor may be the org with no token yet, which is what this saves.
-  const session = await signedIn();
-  if (session instanceof Response) return session;
+  // Not authorize(), nor signedIn(): before any org has a token nobody is let in (starting), and the caller's own floor
+  // may be the org with no token yet, which is what this saves. The session only gives the default org.
+  const s = await readSession();
+  const viewed = s && !("denied" in s) ? s.me.org : null;
   const body = await readJson(req);
   const secret = typeof body.secret === "string" ? body.secret : "";
   const token = typeof body.token === "string" ? body.token.trim().replace(/^Bearer\s+/i, "") : "";
   if (!validAdminSecret(secret)) return deny(401, "Wrong admin secret.");
   if (body.org !== undefined && !isOrgId(body.org)) return deny(400, "Unknown org.");
-  const org = isOrgId(body.org) ? body.org : session.me.org ?? "commercial";
+  const org = isOrgId(body.org) ? body.org : viewed ?? "commercial";
   const { name, region } = orgOf(org);
   if (!token) return deny(400, "Paste a bearer token.");
 

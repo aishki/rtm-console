@@ -12,8 +12,10 @@ import { pushBatch } from "./push";
 import { genesysToken } from "./tokenStore";
 import {
   type Batch, type DemoRuntime, type Runtime, __setRuntimeFactoryForTests, connectedOrgs, dropPrivateFloors, exitReplay,
-  hasPrivateFloor, orgFloors, orgRuntime, privateFloor, runtimeForFloor, startConnectedOrgs, startOrg, startReplay,
+  hasPrivateFloor, orgFloors, orgRuntime, privateFloor, runningOrgRuntimes, runtimeForFloor, startConnectedOrgs, startOrg, startReplay,
+  sweepPrivateFloors,
 } from "./runtime";
+import { onSessionFloorChange } from "./floor";
 
 type Fake = Runtime & { stopped: boolean; emit(batch: Batch): void; label: string };
 
@@ -32,6 +34,9 @@ function fake(label: string, genesysOrg?: OrgId): Fake {
 }
 
 let made: Fake[] = [];
+/** The org each simulator was seeded from, and each demo's warm-up callback, in creation order. */
+let simSeeds: (OrgId | undefined)[] = [];
+let demoWarmed: (() => void)[] = [];
 const madeFor = (label: string) => made.filter(r => r.label === label);
 const withTokens = (...orgs: OrgId[]) => vi.mocked(genesysToken).mockImplementation(org => (org && orgs.includes(org) ? "token" : undefined));
 const batch: Batch = { toasts: [], nudges: [{ n: 1, agentId: "u-ann", agent: "Lee, Ann", team: "Team Alpha", first: "Ann", body: "Back to the queue, please." }] };
@@ -40,12 +45,14 @@ const replayEvents: ReplayEvent[] = [{ agent: "Lee, Ann - AG10001", state: "avai
 beforeEach(() => {
   vi.useFakeTimers();
   made = [];
+  simSeeds = [];
+  demoWarmed = [];
   vi.mocked(pushBatch).mockClear();
   withTokens();
   __setRuntimeFactoryForTests({
     gencloud: org => { const rt = fake(org, org); made.push(rt); return rt; },
-    sim: () => { const rt = fake("sim"); made.push(rt); return rt; },
-    demo: () => { const rt = Object.assign(fake("demo"), { demo: { cueAgent: null, warming: false } }) as Fake & DemoRuntime; made.push(rt); return rt; },
+    sim: org => { simSeeds.push(org); const rt = fake("sim"); made.push(rt); return rt; },
+    demo: warmed => { demoWarmed.push(warmed); const rt = Object.assign(fake("demo"), { demo: { cueAgent: null, warming: false } }) as Fake & DemoRuntime; made.push(rt); return rt; },
   });
 });
 
@@ -165,11 +172,56 @@ describe("private floors", () => {
     expect(hasPrivateFloor("sid-a", "sim") || hasPrivateFloor("sid-a", "demo")).toBe(false);
   });
 
+  it("seed the simulator's names from the org the session gives, else the sample", () => {
+    privateFloor("sid-a", "sim", "gbd");
+    privateFloor("sid-b", "sim");
+    expect(simSeeds).toEqual(["gbd", undefined]);
+  });
+
+  it("tell only their own session's streams when the demo has warmed", () => {
+    const a = vi.fn(), b = vi.fn();
+    const offA = onSessionFloorChange("sid-a", a), offB = onSessionFloorChange("sid-b", b);
+    privateFloor("sid-a", "demo");
+    privateFloor("sid-b", "sim");
+    demoWarmed[0]();
+    expect(a).toHaveBeenCalledTimes(1);
+    expect(b).not.toHaveBeenCalled();
+    offA(); offB();
+  });
+
+  it("tell the session whose floor the cap stopped, so its stream reconnects", () => {
+    const s1 = vi.fn(), s2 = vi.fn();
+    const off1 = onSessionFloorChange("s1", s1), off2 = onSessionFloorChange("s2", s2);
+    for (const sid of ["s1", "s2", "s3", "s4", "s5"]) privateFloor(sid, "sim");
+    expect(s1).toHaveBeenCalledTimes(1);
+    expect(s2).not.toHaveBeenCalled();
+    off1(); off2();
+  });
+
+  it("are stopped when their session has ended (the purge)", async () => {
+    const a = privateFloor("sid-a", "sim") as Fake, b = privateFloor("sid-b", "demo") as Fake, b2 = privateFloor("sid-b", "sim") as Fake;
+    await sweepPrivateFloors(async sid => sid === "sid-a");
+    expect(a.stopped).toBe(false);
+    expect(b.stopped && b2.stopped).toBe(true);
+    expect(hasPrivateFloor("sid-b", "demo") || hasPrivateFloor("sid-b", "sim")).toBe(false);
+    expect(hasPrivateFloor("sid-a", "sim")).toBe(true);
+  });
+
   it("never send desktop alerts", () => {
     const sim = privateFloor("sid-a", "sim") as Fake, demo = privateFloor("sid-a", "demo") as Fake;
     sim.emit(batch);
     demo.emit(batch);
     expect(pushBatch).not.toHaveBeenCalled();
+  });
+});
+
+describe("runningOrgRuntimes", () => {
+  it("is every org floor running, also one whose token has since gone, never a private floor", () => {
+    withTokens("gbd");
+    const commercial = startOrg("commercial");
+    const gbd = startOrg("gbd");
+    privateFloor("sid-a", "sim");
+    expect(runningOrgRuntimes()).toEqual([commercial, gbd]);
   });
 });
 

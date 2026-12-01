@@ -5,7 +5,7 @@ import { env } from "@/lib/env";
 import { cgsAuth } from "./auth/cgsauth";
 import { accessLists } from "./auth/lists";
 import { type Denied, type Me, type Resolved, SESSION_COOKIE, hashSession, looksLikeSession, resolveSession } from "./auth/sessions";
-import { hasPrivateFloor, orgFloors } from "./runtime";
+import { dropPrivateFloors, hasPrivateFloor, orgFloors } from "./runtime";
 import { forgetSubscriptions } from "./push";
 import { store } from "./store";
 
@@ -51,6 +51,8 @@ export async function readSession(): Promise<Session | Denied | null> {
   const forget = () => { try { jar.delete(SESSION_COOKIE); } catch { /* not allowed here */ } };
   const row = await db.readSessionRow(sid, now);
   if (!row) {
+    // An ended session's own simulator and demo floor go with it (the purge sweeps those never seen again).
+    dropPrivateFloors(sid);
     forget();
     return null;
   }
@@ -65,6 +67,7 @@ export async function readSession(): Promise<Session | Denied | null> {
     onEnded: forgetSubscriptions,
   }, now);
   if (!r) {
+    dropPrivateFloors(sid);
     forget();
     return null;
   }

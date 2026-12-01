@@ -1,11 +1,15 @@
 // The Node.js half of instrumentation.ts: check the settings, open the store, load the rules, then start the
-// five-minute session purge and every connected org's floor. On failure, print why and stop the process.
+// five-minute session purge (which also stops ended sessions' private floors) and every connected org's floor. On failure, print why and stop the process.
 import { forgetSubscriptions } from "./lib/server/push";
-import { boot, scheduleSessionPurge } from "./lib/server/store";
+import { boot, scheduleSessionPurge, store } from "./lib/server/store";
 
 try {
   await boot();
-  scheduleSessionPurge(forgetSubscriptions);
+  scheduleSessionPurge(forgetSubscriptions, async now => {
+    // Imported on use, after boot(), for the reason below.
+    const { sweepPrivateFloors } = await import("./lib/server/runtime");
+    await sweepPrivateFloors(async sid => (await store().readSessionRow(sid, now)) !== null);
+  });
 } catch (e) {
   console.error(`\nRTM Console cannot start.\n${e instanceof Error ? e.message : String(e)}\n`);
   process.exit(1);

@@ -3,7 +3,7 @@
 import { create } from "zustand";
 import { alertsFor } from "@/lib/alerts";
 import type { OrgId } from "@/lib/orgs";
-import type { FeedKind, InitMsg, NudgeEvent, PeopleDirectory, StreamMsg, Role, ToastKind, View } from "@/lib/types";
+import type { FeedKind, FloorChoice, InitMsg, NudgeEvent, PeopleDirectory, StreamMsg, Role, ToastKind, View } from "@/lib/types";
 import { alertWhileHidden, pauseAlerts, syncAlerts } from "./alerts";
 import { devOn } from "./devSettings";
 import { type ConsoleData, emptyData, mergeMsg } from "./merge";
@@ -26,7 +26,11 @@ interface ConsoleState extends ConsoleData {
   realNames: boolean;
   /** The Genesys org on screen; null on the simulator and in a replay. */
   genesysOrg: OrgId | null;
-  canSwitchFeed: boolean;
+  /** The floor this session views, and the person's orgs (their role there; connected: the org has a token). */
+  floor: FloorChoice | null;
+  orgs: InitMsg["orgs"];
+  /** The viewer may open their own simulator and demo floor (real role Admin). */
+  canPrivateFloors: boolean;
   /** Demo floor, presenter only: the name of the agent the cue keys move. */
   cueAgent: string | null;
   canCue: boolean;
@@ -60,7 +64,7 @@ function whenSeen(fn: () => void): void {
 
 export const useConsole = create<ConsoleState>((set, get) => ({
   ...emptyData(),
-  status: "connecting", view: null, people: null, feed: "gencloud", realNames: false, genesysOrg: null, canSwitchFeed: false, cueAgent: null, canCue: false, me: null,
+  status: "connecting", view: null, people: null, feed: "gencloud", realNames: false, genesysOrg: null, floor: null, orgs: [], canPrivateFloors: false, cueAgent: null, canCue: false, me: null,
   toasts: [], nudge: null,
   toast(kind, title, body) {
     const id = ++toastSeq;
@@ -81,7 +85,7 @@ function apply(msg: StreamMsg) {
   if (nudge) shownNudge = nudge.n;
   useConsole.setState(s => ({
     status: "ready", ...mergeMsg(s, msg),
-    ...(init && { view: init.view, people: init.people, feed: init.feed, realNames: init.realNames, genesysOrg: init.genesysOrg ?? null, canSwitchFeed: init.canSwitchFeed, cueAgent: init.cueAgent ?? null, canCue: init.canCue ?? false, me: init.me }),
+    ...(init && { view: init.view, people: init.people, feed: init.feed, realNames: init.realNames, genesysOrg: init.genesysOrg ?? null, floor: init.floor ?? null, orgs: init.orgs ?? [], canPrivateFloors: init.canPrivateFloors ?? false, cueAgent: init.cueAgent ?? null, canCue: init.canCue ?? false, me: init.me }),
     ...(nudge ? { nudge } : null),
   }));
   if (devOn("toasts")) for (const t of msg.toasts) toast(t.kind, t.title, t.body);

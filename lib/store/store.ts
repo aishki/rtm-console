@@ -1,9 +1,8 @@
 import type { QueueMapRow } from "@/lib/import/queueMap";
 import type { OrgId } from "@/lib/orgs";
-import type { Actor, FloorSource, Incident, Instance, InvAction, OrgPerson, Place, Role, Rule, RuleId, RuleOverride, Team } from "@/lib/types";
+import type { Actor, FloorChoice, Incident, Instance, InvAction, OrgPerson, Place, Role, Rule, RuleId, RuleOverride, Team } from "@/lib/types";
 import type { IncidentSeq } from "@/lib/engine/escalation";
 import type { AckVia, SavedFloor } from "@/lib/engine/record";
-import type { FloorChoice as SessionFloor } from "@/lib/server/floor";
 
 // Where the console keeps what must outlive a restart. The engine stays in charge, in memory; it
 // hands each record to the store, which keeps it without making the engine wait.
@@ -39,8 +38,6 @@ export interface BootData {
   queueMap: QueueMapRow[];
   rosters: Partial<Record<OrgId, RosterNames | null>>;
   subscriptions: SavedSubscription[];
-  /** The org the floor showed last; undefined when none was saved. */
-  activeOrg?: OrgId;
   /** Each Genesys org's saved floor, to carry on from. Missing for an org with none, and with the memory store. */
   floors: Partial<Record<OrgId, SavedFloor>>;
   /** The highest call-out number saved: new ones carry on from it. */
@@ -87,9 +84,6 @@ export interface SourceEvent {
   payload?: unknown;
 }
 
-/** What the floor shows: a Genesys org's feed, or the simulator. */
-export interface FloorChoice { source: FloorSource; org: OrgId }
-
 /**
  * A signed-in browser. `hash` is the SHA-256 of its cookie; `pwdChangedAt` the CGSAuth password stamp seen at sign-in;
  * `floor` the floor it chose (null: follow the person's default org).
@@ -99,7 +93,7 @@ export interface SessionRow {
   createdAt: Date; expiresAt: Date; checkedAt: Date;
   pwdChangedAt: Date | null;
   ip: string; userAgent: string;
-  floor: SessionFloor | null;
+  floor: FloorChoice | null;
 }
 
 // Every audited change takes `by`: who made it (a uid; null for an Admin or Senior Leader, who
@@ -129,10 +123,8 @@ export interface Store {
   subscriptionDelivered(endpoint: string): void;
   /** A browser turned alerts off, or its push service said it is gone. */
   subscriptionRemoved(endpoint: string): void;
-  /** The floor now shows this org. */
-  activeOrgChanged(org: OrgId): void;
-  /** Someone switched the floor between orgs or to and from the simulator: an audit entry. */
-  feedSwitched(from: FloorChoice, to: FloorChoice, by: Actor | null, at: Date): void;
+  /** Someone chose the floor their session views (an org, or their own simulator or demo floor): an audit entry. */
+  floorChosen(by: Actor | null, floor: FloorChoice, at: Date): void;
 
   // A Genesys org's floor. `date` is the floor date (Eastern, YYYY-MM-DD) a record belongs to.
   /** The org's floor is on `date`: its shift starts, and the one before ends. */
@@ -162,7 +154,7 @@ export interface Store {
   /** CGSAuth was asked about this session at `at`. */
   sessionChecked(hash: string, at: Date): Promise<void>;
   /** The session chose a floor (null: follow the person's default org again). */
-  setSessionFloor(hash: string, floor: SessionFloor | null): Promise<void>;
+  setSessionFloor(hash: string, floor: FloorChoice | null): Promise<void>;
   /** Sign out: delete the session. Returns the endpoints of the push subscriptions removed with it. */
   deleteSession(hash: string): Promise<string[]>;
   /**

@@ -1,4 +1,4 @@
-import type { Actor, FloorSource, NudgeEvent, Rule, ToastEvent } from "@/lib/types";
+import type { FloorChoice, NudgeEvent, Rule, ToastEvent } from "@/lib/types";
 import type { ReplayEvent } from "@/lib/csv/parse";
 import { type Engine, type EngineOptions, createEngine } from "@/lib/engine/engine";
 import type { Floor } from "@/lib/engine/scope";
@@ -16,14 +16,14 @@ import { cgsManagerLookup } from "@/lib/directory/cgsManagers";
 import { loadQueueMap, queueMapRev } from "./queueMapStore";
 import type { QueueMapRow } from "@/lib/import/queueMap";
 import { genesysToken } from "./tokenStore";
-import { DEFAULT_ORG, ORGS, type OrgId, isOrgId, orgOf, queueMapFor, queueNamesFor } from "@/lib/orgs";
-import type { FloorChoice } from "./floor";
+import { ORGS, type OrgId, isOrgId, orgOf, queueMapFor, queueNamesFor } from "@/lib/orgs";
+import { notifySessionFloor } from "./floor";
 import { demoSeed } from "@/lib/feed/demoSeed";
 import { type DemoState, SHIFT_START, WARM_SECONDS as DEMO_WARM_SECONDS, pickCueAgent, warmInChunks } from "./demo";
 import { floorDate, floorMidnight, floorSeconds } from "@/lib/floorTime";
 import { recordingEvents } from "@/lib/feed/recordingEvents";
 import { env } from "@/lib/env";
-import { bootActiveOrg, bootIncidentSeq, bootLastInstance, bootRules, store, takeBootFloor } from "./store";
+import { bootIncidentSeq, bootLastInstance, bootRules, store, takeBootFloor } from "./store";
 
 // Server-side home of the rules engine. Every org with a Genesys token has its own live runtime,
 // started at boot one after another; a CSV replay, and an Admin's simulator or demo floor, get their
@@ -235,9 +235,9 @@ export type DemoRuntime = Runtime & { demo: DemoState };
 /**
  * The demo floor (docs/superpowers/specs/2026-11-19-demo-mode-design.md): every cached org's structure
  * under invented names, warmed to about three hours into a shift in the background. Its rules are a
- * copy, nothing it does is saved, and it sends no desktop alerts.
+ * copy, nothing it does is saved, and it sends no desktop alerts. `warmed` is told once the warm-up is done.
  */
-function createDemo(rules: Rule[]): DemoRuntime {
+function createDemo(rules: Rule[], warmed: () => void): DemoRuntime {
   const seed = demoSeed(ORGS.flatMap(o => loadRoster(o.id) ?? [])) ?? undefined;
   const demo: DemoState = { cueAgent: null, warming: true };
   let stopped = false;
@@ -253,26 +253,19 @@ function createDemo(rules: Rule[]): DemoRuntime {
       demo.warming = false;
       demo.cueAgent = pickCueAgent(rt.engine.S);
       rt.engine.S.rev++;
-      // Open streams get a fresh snapshot of the warmed floor.
-      if (!stopped) for (const fn of [...registry.watchers]) fn();
+      // Its session's open streams get a fresh snapshot of the warmed floor.
+      if (!stopped) warmed();
     });
   return { ...rt, demo, stop() { stopped = true; rt.stop(); } };
 }
 
 interface Registry {
   rules: Rule[];
-  /** Which floor everyone is looking at: a Genesys org's, or the simulator. */
-  source: FloorSource;
-  /** The org Gencloud shows. Kept while the simulator is on. */
-  org: OrgId;
-  /** The simulator or the demo floor, while it is on. */
-  floors: { sim?: Runtime; demo?: DemoRuntime };
-  /** Each org's floor, from its first use on. One that is not on screen keeps running. */
+  /** Each connected org's floor, from its start on: it runs until the process stops. */
   orgs: Partial<Record<OrgId, Runtime>>;
   replays: Map<string, Runtime>;
   /** Each session's own simulator and demo floor, by `${sid}:${kind}`, oldest first. */
   privates: Map<string, Runtime>;
-  watchers: Set<() => void>;
   /** The last incident number handed out, and its year. One counter for every org's floor, so numbers never repeat. */
   incidentSeq: IncidentSeq;
   /** The last call-out number the Genesys floors handed out: the saved call-outs' IDs, so one counter for every org. */
@@ -281,12 +274,11 @@ interface Registry {
 const g = globalThis as typeof globalThis & { __rtmRegistry?: Registry };
 const registry: Registry = (g.__rtmRegistry ??= {
   // The rules the store loaded at start-up; the defaults outside a server (unit tests).
-  rules: bootRules() ?? defaultRules(), source: env().NEXT_PUBLIC_FEED === "sim" ? "sim" : "gencloud", org: bootActiveOrg() ?? DEFAULT_ORG,
+  rules: bootRules() ?? defaultRules(),
   // Both counters carry on from the database after a restart.
-  floors: {}, orgs: {}, replays: new Map(), privates: new Map(), watchers: new Set(), incidentSeq: { ...(bootIncidentSeq() ?? { year: 0, n: 0 }) }, instanceSeq: { n: bootLastInstance() },
+  orgs: {}, replays: new Map(), privates: new Map(), incidentSeq: { ...(bootIncidentSeq() ?? { year: 0, n: 0 }) }, instanceSeq: { n: bootLastInstance() },
 });
 // A registry from before there were several orgs (a dev reload) gets the new fields.
-registry.org ??= bootActiveOrg() ?? DEFAULT_ORG;
 registry.orgs ??= {};
 registry.privates ??= new Map();
 // A registry from before numbers carried their year (a dev reload) held a plain count.
@@ -297,14 +289,16 @@ const sharedIncidents: IncidentCounter = incidentCounter(registry.incidentSeq);
 /** How each kind of runtime is built. Tests swap in fakes (__setRuntimeFactoryForTests); nothing else changes them. */
 interface Factories {
   gencloud(org: OrgId): Runtime;
-  sim(): Runtime;
-  demo(): DemoRuntime;
+  /** `seedOrg`: the org whose real names the simulator carries; without one, the sample names. */
+  sim(seedOrg?: OrgId): Runtime;
+  /** `warmed` is told once the demo has warmed up. */
+  demo(warmed: () => void): DemoRuntime;
 }
 const realFactories: Factories = {
   gencloud: org => createGencloud(registry.rules, org, sharedIncidents, registry.instanceSeq),
   // The simulator and the demo floor number their call-outs and incidents themselves, never with the Genesys floors' counters.
-  sim: () => createSim(registry.rules, realSeed()),
-  demo: () => createDemo(registry.rules),
+  sim: seedOrg => createSim(registry.rules, seedOrg && realSeed(seedOrg)),
+  demo: warmed => createDemo(registry.rules, warmed),
 };
 let factories: Factories = realFactories;
 
@@ -323,25 +317,10 @@ export function __setRuntimeFactoryForTests(f: Partial<Factories> | null): void 
   factories = f ? { ...realFactories, ...f } : realFactories;
 }
 
-/** The floor on screen, if it is running. */
-const onScreen = (): Runtime | undefined => (registry.source === "gencloud" ? registry.orgs[registry.org] : registry.floors[registry.source]);
-
-/** The floor on screen for the whole server, or null when none is running. Roles are worked out from this, never from a replay. */
-export const onScreenFloor = (): Floor | null => onScreen()?.engine.S ?? null;
-
-/** Real names for the simulator: from the org's running floor, else from the roster it last delivered. */
-function realSeed(): SimSeed | undefined {
-  const floor = registry.orgs[registry.org]?.engine.S;
-  return (floor && seedFromRoster(floor)) ?? seedFromRoster(loadRoster(registry.org)) ?? undefined;
-}
-
-/** The floor everyone is looking at: the org's Gencloud feed, or the simulator when it is switched on. */
-export function liveRuntime(): Runtime {
-  const running = onScreen();
-  if (running) return running;
-  if (registry.source === "gencloud") return startOrg(registry.org);
-  // The shared simulator and demo floor send no desktop alerts: only Genesys floors do (startOrg).
-  return registry.source === "sim" ? (registry.floors.sim = factories.sim()) : (registry.floors.demo = factories.demo());
+/** Real names for the simulator: from the org's running floor, else from the roster it last delivered; else none (the sample). */
+function realSeed(org: OrgId): SimSeed | undefined {
+  const floor = registry.orgs[org]?.engine.S;
+  return (floor && seedFromRoster(floor)) ?? seedFromRoster(loadRoster(org)) ?? undefined;
 }
 
 /** The orgs with a Genesys token (pasted on /admin/token, or its env variable), in ORGS order. Only these are started. */
@@ -350,8 +329,8 @@ export const connectedOrgs = (): OrgId[] => ORGS.map(o => o.id).filter(org => !!
 /** An org's running floor, if it has started. */
 export const orgRuntime = (org: OrgId): Runtime | undefined => registry.orgs[org];
 
-/** Every org runtime that is running: what the desktop app and the admin tools read (never a private floor). */
-export const runningOrgRuntimes = (): Runtime[] => connectedOrgs().map(orgRuntime).filter((rt): rt is Runtime => !!rt);
+/** Every org runtime that is running, in ORGS order: what the desktop app and the admin tools read (never a private floor). */
+export const runningOrgRuntimes = (): Runtime[] => ORGS.map(o => registry.orgs[o.id]).filter((rt): rt is Runtime => !!rt);
 
 /** Each connected org's engine state, or null while its floor has not started. */
 export const orgFloors = (): { org: OrgId; floor: Floor | null }[] => connectedOrgs().map(org => ({ org, floor: registry.orgs[org]?.engine.S ?? null }));
@@ -404,11 +383,15 @@ export async function startConnectedOrgs({ rosterTimeoutMs = ROSTER_TIMEOUT_MS }
 
 const privateKey = (sid: string, kind: "sim" | "demo") => `${sid}:${kind}`;
 
+const sidOf = (key: string) => key.slice(0, key.lastIndexOf(":"));
+
 /**
  * A session's own simulator or demo floor: created on first use, then reused. At most MAX_PRIVATE_FLOORS run
- * across the server; past that the oldest is stopped. It sends no desktop alerts and saves nothing.
+ * across the server; past that the oldest is stopped, and its session's streams end so they reconnect onto the
+ * session's default org. It sends no desktop alerts and saves nothing. A new simulator carries the real names of
+ * `seedOrg` (the org the session was viewing), else the sample names; it never reads another session's floor.
  */
-export function privateFloor(sid: string, kind: "sim" | "demo"): Runtime {
+export function privateFloor(sid: string, kind: "sim" | "demo", seedOrg?: OrgId): Runtime {
   const key = privateKey(sid, kind);
   const running = registry.privates.get(key);
   if (running) return running;
@@ -416,8 +399,9 @@ export function privateFloor(sid: string, kind: "sim" | "demo"): Runtime {
     const [oldest, rt] = registry.privates.entries().next().value!;
     rt.stop();
     registry.privates.delete(oldest);
+    notifySessionFloor(sidOf(oldest));
   }
-  const rt = kind === "sim" ? factories.sim() : factories.demo();
+  const rt = kind === "sim" ? factories.sim(seedOrg) : factories.demo(() => notifySessionFloor(sid));
   registry.privates.set(key, rt);
   return rt;
 }
@@ -433,6 +417,12 @@ export function dropPrivateFloors(sid: string): void {
   }
 }
 
+/** Stop the private floors of every session that has ended (the five-minute purge): `alive` says whether a session still exists. */
+export async function sweepPrivateFloors(alive: (sid: string) => Promise<boolean>): Promise<void> {
+  const sids = new Set([...registry.privates.keys()].map(sidOf));
+  for (const sid of sids) if (!(await alive(sid))) dropPrivateFloors(sid);
+}
+
 /**
  * The runtime a session sees for the floor it chose: its replay while one runs, else its own simulator or demo
  * floor when it chose one and it exists, else the org's running floor; null when none of these is running.
@@ -445,54 +435,11 @@ export function runtimeForFloor(sid: string, floor: FloorChoice): Runtime | null
 }
 
 /**
- * The floor sign-in and every request work roles out from: the one on screen. Nothing starts the floor at boot, so
- * the first caller does, as before sign-in (else "starting" would never end).
- */
-export const identityFloor = (): Floor => onScreenFloor() ?? liveRuntime().engine.S;
-
-/** Which data source the floor is on. */
-export const floorSource = (): FloorSource => registry.source;
-
-/** The org Gencloud shows (also while the simulator is on). */
-export const activeOrg = (): OrgId => registry.org;
-
-/**
- * Switch the floor for everyone: to an org's Gencloud feed, or to the simulator. An org's feed
- * keeps running once started, so its ledger, strikes and roster are there on the way back; a
- * simulation starts fresh each time. The org is remembered across restarts.
- */
-export function setFloorSource(source: FloorSource, org: OrgId = registry.org, by: Actor | null = null): Runtime {
-  if (source === registry.source && org === registry.org) return liveRuntime();
-  store().feedSwitched({ source: registry.source, org: registry.org }, { source, org }, by, new Date());
-  if (registry.source === "sim" && source !== "sim") { registry.floors.sim?.stop(); delete registry.floors.sim; }
-  if (registry.source === "demo" && source !== "demo") { registry.floors.demo?.stop(); delete registry.floors.demo; }
-  registry.source = source;
-  if (org !== registry.org) { registry.org = org; store().activeOrgChanged(org); }
-  const rt = liveRuntime();
-  for (const fn of [...registry.watchers]) fn();
-  return rt;
-}
-
-/** The demo floor, while it is the floor on screen. */
-export const demoFloor = (): DemoRuntime | undefined => (registry.source === "demo" ? registry.floors.demo : undefined);
-
-/**
  * Reconnect an org's Gencloud feed after its token was replaced, or every running org's after the
  * queue map changed. An org that is not running picks the change up when it starts.
  */
 export function restartGencloud(org?: OrgId): void {
   for (const [id, rt] of Object.entries(registry.orgs)) if (!org || id === org) rt?.restartFeed();
-}
-
-/** Told after the floor's data source was switched. Returns an unsubscribe function. */
-export function onFloorChange(fn: () => void): () => void {
-  registry.watchers.add(fn);
-  return () => { registry.watchers.delete(fn); };
-}
-
-/** The runtime a session is looking at: its own replay when one is running, otherwise the live floor. */
-export function runtimeFor(sid: string): Runtime {
-  return registry.replays.get(sid) ?? liveRuntime();
 }
 
 /** Start replaying an export for this session, through the same rule configuration as the live floor. */
@@ -517,7 +464,6 @@ export function exitReplay(sid: string): boolean {
 
 /** Rule configuration is shared, so a rules change is pushed to every runtime's subscribers. */
 export function publishAll(): void {
-  for (const rt of Object.values(registry.floors)) rt.publish();
   for (const rt of registry.replays.values()) rt.publish();
   for (const rt of registry.privates.values()) rt.publish();
 }

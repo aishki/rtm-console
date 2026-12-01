@@ -1,15 +1,17 @@
-import type { Actor, Perms, View } from "@/lib/types";
+import type { Actor, FloorChoice, Perms, View } from "@/lib/types";
 import type { EngineState } from "@/lib/engine/escalation";
 import { PERMS, resolveView } from "@/lib/engine/scope";
 import { isOrgId } from "@/lib/orgs";
+import type { OrgRole } from "@/lib/engine/identity";
 import { type Runtime, runtimeForFloor } from "./runtime";
 import { NO_ACCESS_TEXT, STARTING_TEXT } from "./auth/sessions";
 import { type Me, type Session, readSession } from "./session";
 
-export interface Ctx { sid: string; me: Me; view: View; perms: Perms; rt: Runtime; S: EngineState }
+/** `floor` is the floor the session chose (a replay may be running over it); `orgs` every org the person is on. */
+export interface Ctx { sid: string; me: Me; view: View; perms: Perms; rt: Runtime; S: EngineState; floor: FloorChoice; orgs: OrgRole[] }
 
 /** The signed-in person as the audit trail names them: the view they act as, plus their own Domain ID. */
-export const actorOf = (ctx: Ctx): Actor => ({ ...ctx.view, domainId: ctx.me.domainId });
+export const actorOf = (ctx: Pick<Ctx, "view" | "me">): Actor => ({ ...ctx.view, domainId: ctx.me.domainId });
 
 export const deny = (status: number, error: string): Response => Response.json({ error }, { status });
 
@@ -30,7 +32,7 @@ export async function authorize(): Promise<Ctx | Response> {
   if (!rt) return deny(503, STARTING_TEXT);
   // The role comes from the floor being viewed; a replay only re-snaps `who` onto its own people.
   const view = resolveView(rt.engine.S, session.view);
-  return { sid: session.sid, me: session.me, view, perms: PERMS[view.role], rt, S: rt.engine.S };
+  return { sid: session.sid, me: session.me, view, perms: PERMS[view.role], rt, S: rt.engine.S, floor: session.floor, orgs: session.orgs };
 }
 
 type Flag = "rulesEdit" | "invAct" | "export" | "ackAll" | "ir" | "replay" | "feed" | "mapping";
@@ -46,8 +48,7 @@ export async function authorizeFor(flag: Flag): Promise<Ctx | Response> {
 export async function authorizeImport(): Promise<Ctx | Response> {
   const ctx = await authorizeFor("replay");
   if (ctx instanceof Response) return ctx;
-  const session = await readSession();
-  return session && !("denied" in session) && isOrgId(session.floor) ? deny(403, "Importing floor data is turned off on the live Genesys feed.") : ctx;
+  return isOrgId(ctx.floor) ? deny(403, "Importing floor data is turned off on the live Genesys feed.") : ctx;
 }
 
 export async function readJson(req: Request): Promise<Record<string, unknown>> {

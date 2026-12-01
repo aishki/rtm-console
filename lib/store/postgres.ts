@@ -4,17 +4,16 @@ import { defaultRules } from "@/lib/engine/rules";
 import { placeKey } from "@/lib/engine/overrides";
 import { domainIdOf } from "@/lib/engine/format";
 import type { QueueMapRow } from "@/lib/import/queueMap";
-import { ORGS, type OrgId, isOrgId } from "@/lib/orgs";
+import { ORGS, type OrgId } from "@/lib/orgs";
 import { queueKey } from "@/lib/queueStats";
-import type { Actor, Incident, Instance, InvAction, Place, Rule, RuleId, RuleOverride } from "@/lib/types";
+import type { Actor, FloorChoice, Incident, Instance, InvAction, Place, Rule, RuleId, RuleOverride } from "@/lib/types";
 import type { AckVia } from "@/lib/engine/record";
 import { floorDate, floorMidnight } from "@/lib/floorTime";
-import { loadActiveOrg } from "@/lib/server/tokenStore";
 import { isFloorChoice } from "@/lib/server/floor";
 import { readQueueMapFile } from "./files";
 import { clearEvents, readDayCalls, writeEvents } from "./events";
 import { actor, hashOf, personOrNull, readCounters, readFloors, shiftFor, writeAcked, writeComment, writeFired, writeFloorFired, writeIncidentMove, writeNotifications } from "./floor";
-import type { FiredInfo, FloorChoice, NotificationSent, RosterNames, SavedSubscription, SourceEvent, Store } from "./store";
+import type { FiredInfo, NotificationSent, RosterNames, SavedSubscription, SourceEvent, Store } from "./store";
 
 /** Edits to one rule by one person within this long become one version, so typing a threshold is not a version per keystroke. */
 export const FOLD_MS = 2000;
@@ -33,8 +32,7 @@ type Pending =
   | { kind: "sub"; s: SavedSubscription }
   | { kind: "unsub"; endpoint: string }
   | { kind: "delivered"; endpoints: Set<string> }
-  | { kind: "org"; org: OrgId }
-  | { kind: "feed"; from: FloorChoice; to: FloorChoice; by: Actor | null; at: Date }
+  | { kind: "floor"; floor: FloorChoice; by: Actor | null; at: Date }
   | { kind: "shift"; org: OrgId; date: string }
   | { kind: "fired"; org: OrgId; date: string; rec: Instance; x: FiredInfo }
   | { kind: "acked"; ns: number[]; by: Actor | null; via: AckVia; at: Date }
@@ -330,16 +328,10 @@ export function postgresStore(db: Kysely<DB>, opts: { foldMs?: number; log?: (ms
         return;
       }
       case "unsub": { await tx.deleteFrom("push_subscription").where("endpoint_hash", "=", hashOf(e.endpoint)).execute(); return; }
-      case "org": {
-        // Two statements: the one-on-screen index would refuse a moment with two orgs on screen.
-        await tx.updateTable("genesys_org").set({ on_screen: false }).where("on_screen", "=", true).execute();
-        await tx.updateTable("genesys_org").set({ on_screen: true }).where("org_id", "=", e.org).execute();
-        return;
-      }
-      case "feed": {
+      case "floor": {
+        // Past feed.switch rows (the floor everyone saw, before each person chose their own) stay as history.
         await tx.insertInto("audit_event").values({
-          at: e.at, ...actor(e.by), action: "feed.switch", target_type: "feed", target_id: e.to.source === "gencloud" ? e.to.org : e.to.source,
-          before: JSON.stringify(e.from), after: JSON.stringify(e.to),
+          at: e.at, ...actor(e.by), action: "floor.choose", target_type: "floor", target_id: e.floor, after: JSON.stringify({ floor: e.floor }),
         }).execute();
         return;
       }
@@ -360,8 +352,7 @@ export function postgresStore(db: Kysely<DB>, opts: { foldMs?: number; log?: (ms
       case "rule": return "rule changes";
       case "override": return "rule overrides";
       case "roster": return `the ${e.org} roster`;
-      case "org": return "the org on screen";
-      case "feed": return "the floor switch";
+      case "floor": return "a floor choice";
       case "shift": return `the ${e.org} shift for ${e.date}`;
       case "fired": return `call-out ${e.rec.n}`;
       case "acked": return "acknowledgements";
@@ -464,12 +455,9 @@ export function postgresStore(db: Kysely<DB>, opts: { foldMs?: number; log?: (ms
       const rosters: Partial<Record<OrgId, RosterNames | null>> = {};
       for (const o of ORGS) rosters[o.id] = await readRoster(db, o.id);
       const subs = await db.selectFrom("push_subscription").select(["endpoint", "p256dh", "auth", "domain_id", "session_hash", "user_agent"]).execute();
-      const shown = await db.selectFrom("genesys_org").select("org_id").where("on_screen", "=", true).executeTakeFirst();
       return {
         queueMap, rosters, floors: await floorsWithCalls(), ...(await readCounters(db)),
         subscriptions: subs.map(s => ({ sub: { endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } }, domainId: s.domain_id, sessionHash: s.session_hash, ...(s.user_agent !== null && { userAgent: s.user_agent }) })),
-        // Before the database knew it, the org on screen was in .rtm/genesys-org.
-        ...(shown && isOrgId(shown.org_id) ? { activeOrg: shown.org_id } : opts.importDir !== null ? { activeOrg: loadActiveOrg(opts.importDir) } : {}),
       };
     },
 
@@ -528,8 +516,7 @@ export function postgresStore(db: Kysely<DB>, opts: { foldMs?: number; log?: (ms
       else enqueue({ kind: "delivered", endpoints: new Set([endpoint]) }, 30_000);
     },
     subscriptionRemoved(endpoint) { enqueue({ kind: "unsub", endpoint }); },
-    activeOrgChanged(org) { enqueue({ kind: "org", org }); },
-    feedSwitched(from, to, by, at) { enqueue({ kind: "feed", from: { ...from }, to: { ...to }, by, at }); },
+    floorChosen(by, floor, at) { enqueue({ kind: "floor", floor, by, at }); },
 
     shiftStarted(org, date) { enqueue({ kind: "shift", org, date }); },
     // The engine hands over its own objects, which change later: each write keeps a copy as it was.

@@ -1,7 +1,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { timingSafeEqual } from "node:crypto";
 import path from "node:path";
-import { DEFAULT_ORG, type OrgId, isOrgId } from "@/lib/orgs";
+import { DEFAULT_ORG, type OrgId } from "@/lib/orgs";
 import { env } from "@/lib/env";
 
 // Each org's Genesys bearer token, as an admin pasted it on /admin/token, and which org the
@@ -40,22 +40,6 @@ export function saveGenesysToken(org: OrgId, token: string, dir?: string): void 
   mkdirSync(path.dirname(file), { recursive: true });
   writeFileSync(file, t, { encoding: "utf8", mode: 0o600 });
   if (!dir) cached.set(file, t || null);
-}
-
-const orgFile = (dir = DIR()) => path.join(dir, "genesys-org");
-
-/** The org the floor watched last, so a restart comes back to it. */
-export function loadActiveOrg(dir?: string): OrgId {
-  const id = stored(orgFile(dir));
-  return isOrgId(id) ? id : DEFAULT_ORG;
-}
-
-export function saveActiveOrg(org: OrgId, dir?: string): void {
-  const file = orgFile(dir);
-  try {
-    mkdirSync(path.dirname(file), { recursive: true });
-    writeFileSync(file, org);
-  } catch { /* the floor still switches; a restart goes back to the default org */ }
 }
 
 /** True when `secret` matches the configured admin secret. An unset secret matches nothing. */

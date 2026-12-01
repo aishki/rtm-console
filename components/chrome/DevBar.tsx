@@ -75,26 +75,27 @@ function ViewAs() {
   );
 }
 
-/** A Genesys org's live feed or the simulator, for everyone on this server. Only an Admin may switch it. */
+/** The floor this session views: one of the person's orgs, or (Admins only) their own simulator or demo floor. */
 function DataSource() {
   const ready = useConsole(s => s.status === "ready");
   const source = useConsole(s => s.feed);
   const shown = useConsole(s => s.genesysOrg);
-  const canSwitch = useConsole(s => s.canSwitchFeed);
+  const orgs = useConsole(s => s.orgs);
+  const canPrivate = useConsole(s => s.canPrivateFloors);
   const isReplay = useConsole(s => s.mode === "replay");
   const toast = useConsole(s => s.toast);
   const cueAgent = useConsole(s => s.cueAgent);
   if (!ready || isReplay || source === "csv") return null;
   const isOn = (id: Choice) => (id === "sim" || id === "demo" ? source === id : source === "gencloud" && shown === id);
+  const allowed = (id: Choice) => (id === "sim" || id === "demo" ? canPrivate : orgs.some(o => o.org === id));
   const pick = async (id: Choice) => {
     if (isOn(id)) return;
-    const res = await attempt(id === "sim" || id === "demo" ? api.setFeed(id) : api.setFeed("gencloud", id));
+    const res = await attempt(api.setFloor(id));
     if (!res) return;
     if (res.genesysOrg) {
       const o = orgOf(res.genesysOrg);
-      const cleared = source === "sim" ? " The simulation was cleared." : source === "demo" ? " The demo floor was cleared." : "";
-      toast("info", `Live feed: ${o.name}`, `Genesys ${o.region}.${cleared} The first time, agent states take a few minutes to load.`);
-    } else if (res.feed === "demo") toast("info", "Demo floor is on", "The queues and teams are real; every person and everything they do is invented. Nothing is saved. It stays on until you switch back.");
+      toast("info", `Live feed: ${o.name}`, res.notice ?? `Genesys ${o.region}. The first time, agent states take a few minutes to load.`);
+    } else if (res.feed === "demo") toast("info", "Demo floor is on", "The queues and teams are real; every person and everything they do is invented. Nothing is saved, and only you see it.");
     else if (res.realNames) toast("info", "Simulation is on", "Team and agent names are real. Every state change, call-out and incident is invented.");
     else toast("info", "Simulation is on", "No Genesys roster was available, so the sample teams and names are in use.");
   };
@@ -102,14 +103,14 @@ function DataSource() {
     <div className="flex items-center gap-2">
       <span className={label}>Data</span>
       <div
-        role="radiogroup" aria-label="Data source" title={canSwitch ? undefined : "Only an Admin can switch the data source. View as Admin first."}
+        role="radiogroup" aria-label="Data source" title={canPrivate ? undefined : "Only your own orgs can be chosen; the simulation and demo are for Admins."}
         className="inline-flex rounded-pill bg-white/10 p-0.5 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.18)]"
       >
         {SOURCES.map(s => {
           const on = isOn(s.id);
           return (
             <button
-              key={s.id} type="button" role="radio" aria-checked={on} title={s.id === "demo" && on && cueAgent ? `${s.hint} Cue agent: ${cueAgent}.` : s.hint} disabled={!canSwitch && !on} onClick={() => void pick(s.id)}
+              key={s.id} type="button" role="radio" aria-checked={on} title={s.id === "demo" && on && cueAgent ? `${s.hint} Cue agent: ${cueAgent}.` : s.hint} disabled={!allowed(s.id) && !on} onClick={() => void pick(s.id)}
               className={`inline-flex h-6 items-center gap-1.5 rounded-pill px-3 font-semibold transition-colors duration-200 ease-standard disabled:cursor-not-allowed disabled:opacity-50 ${on ? "bg-white text-purple-900" : "text-[#D9D2EE] enabled:hover:bg-white/10"}`}
             >
               <span className="h-[7px] w-[7px] rounded-full" style={{ background: on ? s.dot : "rgba(255,255,255,0.35)" }} />

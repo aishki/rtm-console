@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { OrgRole } from "@/lib/engine/identity";
-import { isFloorChoice, notifySessionFloor, onSessionFloorChange, resolveFloor } from "./floor";
+import { chooseFloor, isFloorChoice, notifySessionFloor, onSessionFloorChange, resolveFloor } from "./floor";
 
 const twoOrgs: OrgRole[] = [
   { org: "gbd", role: "tl", who: "u-tl" },
@@ -65,5 +65,39 @@ describe("onSessionFloorChange / notifySessionFloor", () => {
     notifySessionFloor("sid-b");
     expect(b).not.toHaveBeenCalled();
     notifySessionFloor("sid-none");
+  });
+});
+
+describe("chooseFloor", () => {
+  const person = (orgs: OrgRole[], role = orgs[0].role) => ({ me: { role }, orgs });
+  const NOT_YOURS = { ok: false, status: 403, error: "Not one of your floors." };
+  const NOT_ALLOWED = { ok: false, status: 403, error: "Your role does not allow this action." };
+
+  it("allows an org the person is on, and refuses one they are not on", () => {
+    expect(chooseFloor(person(twoOrgs), "specialty")).toEqual({ ok: true, floor: "specialty" });
+    expect(chooseFloor(person(twoOrgs), "gbd")).toEqual({ ok: true, floor: "gbd" });
+    expect(chooseFloor(person(twoOrgs), "commercial")).toEqual(NOT_YOURS);
+  });
+
+  it("allows Admins and Senior Leaders any org", () => {
+    const seniors = listed.map(r => ({ ...r, role: "senior" as const }));
+    for (const org of ["commercial", "gbd", "specialty"]) {
+      expect(chooseFloor(person(listed), org)).toEqual({ ok: true, floor: org });
+      expect(chooseFloor(person(seniors), org)).toEqual({ ok: true, floor: org });
+    }
+  });
+
+  it("allows the simulator and the demo floor to a real Admin only", () => {
+    expect(chooseFloor(person(listed), "sim")).toEqual({ ok: true, floor: "sim" });
+    expect(chooseFloor(person(listed), "demo")).toEqual({ ok: true, floor: "demo" });
+    const seniors = listed.map(r => ({ ...r, role: "senior" as const }));
+    expect(chooseFloor(person(seniors), "sim")).toEqual(NOT_ALLOWED);
+    expect(chooseFloor(person(twoOrgs), "demo")).toEqual(NOT_ALLOWED);
+    // A manager on one org is not an Admin anywhere.
+    expect(chooseFloor(person([{ org: "gbd", role: "mgr", who: "u-m" }]), "sim")).toEqual(NOT_ALLOWED);
+  });
+
+  it("refuses anything that is not a floor", () => {
+    for (const x of [undefined, null, "", "gencloud", "Commercial", 3]) expect(chooseFloor(person(listed), x)).toEqual({ ok: false, status: 400, error: "Unknown floor." });
   });
 });

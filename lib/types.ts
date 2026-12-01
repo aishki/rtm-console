@@ -13,8 +13,8 @@ export type TabId = "console" | "myview" | "dash" | "rules" | "ledger";
 export type ToastKind = "warn" | "crit" | "esc" | "info";
 /** Which adapter feeds a floor: the real Gencloud feed, the simulator, or a replayed export. */
 export type FeedKind = "gencloud" | "sim" | "csv" | "demo";
-/** What the live floor can be switched between. */
-export type FloorSource = Exclude<FeedKind, "csv">;
+/** Which floor a session views: a Genesys org's, or (Admins only) its own private simulator or demo floor. */
+export type FloorChoice = OrgId | "sim" | "demo";
 
 export interface Team { team: string; tl: string; mgr: string; lob: string }
 
@@ -266,8 +266,12 @@ export interface InitMsg extends TickMsg {
   realNames: boolean;
   /** The Genesys org on screen; null on the simulator and in a replay. */
   genesysOrg: OrgId | null;
-  /** The viewer may switch the floor's data source (Admin only). */
-  canSwitchFeed: boolean;
+  /** The floor this session views: one of its orgs, or (Admins only) its own simulator or demo floor. */
+  floor: FloorChoice;
+  /** Every org the person is on, with their role there; `connected`: the org has a Genesys token. */
+  orgs: { org: OrgId; role: Role; connected: boolean }[];
+  /** The viewer may open their own simulator and demo floor: their real role is Admin (never a "View as" one). */
+  canPrivateFloors: boolean;
   /** Demo floor, presenter only: the name of the agent the cue keys move. */
   cueAgent: string | null;
   /** The demo floor's cue keys work for this viewer: an Admin, including one viewing as someone else. */
