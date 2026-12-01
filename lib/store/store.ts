@@ -156,9 +156,12 @@ export interface Store {
   readSessionRow(hash: string, now: Date): Promise<SessionRow | null>;
   /** CGSAuth was asked about this session at `at`. */
   sessionChecked(hash: string, at: Date): Promise<void>;
-  /** Sign out: delete the session. Returns the endpoints of the push subscriptions removed with it (none until Task 10). */
+  /** Sign out: delete the session. Returns the endpoints of the push subscriptions removed with it. */
   deleteSession(hash: string): Promise<string[]>;
-  /** Delete the sessions that expired by `now`. Returns the endpoints of the push subscriptions removed with them (none until Task 10). */
+  /**
+   * Delete the sessions that expired by `now`, and sweep push subscriptions left without a session (orphans, such as
+   * ones saved while their session was being deleted). Returns the endpoints of every subscription removed.
+   */
   purgeSessions(now: Date): Promise<string[]>;
 
   /** Write whatever is waiting. */

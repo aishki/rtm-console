@@ -86,7 +86,7 @@ class MongoCgsAuth implements CgsAuth {
     const id = normalizeDomainId(raw);
     if (!id) return null;
     const doc = await this.col(COLLECTIONS.associates).findOne(
-      { domainId: { $eq: id }, active: true, disabled: false },
+      { domainId: { $eq: id }, active: true, disabled: { $ne: true } },
       { projection: { _id: 0, domainId: 1, firstName: 1, lastName: 1 } },
     );
     return doc ? { domainId: String(doc.domainId), firstName: String(doc.firstName ?? ""), lastName: String(doc.lastName ?? "") } : null;

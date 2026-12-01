@@ -8,7 +8,6 @@ import type { BootData, RosterNames, SavedSubscription, Store } from "@/lib/stor
 import type { Rule } from "@/lib/types";
 import type { IncidentSeq } from "@/lib/engine/escalation";
 import type { SavedFloor } from "@/lib/engine/record";
-import { forgetSubscriptions } from "./push";
 
 // The process's store, opened once at start-up (instrumentation.ts), before any request.
 // Kept on globalThis so route handlers and the runtime share it, as they share the registry.
@@ -27,16 +26,21 @@ export async function boot(): Promise<void> {
   const s = (g.__rtmStore ??= openStore(env()));
   const rules = await s.loadRules();
   g.__rtmBoot = { rules, ...(await s.loadBoot()) };
-  scheduleSessionPurge(s);
 }
 
 const PURGE_MS = 5 * 60_000;
 
-/** Delete ended sessions, and the push subscriptions left without one, now and every five minutes after. Once per process; a failure is logged and tried again at the next run. */
-function scheduleSessionPurge(s: Store): void {
+/**
+ * Delete ended sessions, and the push subscriptions left without one, now and every five minutes after; `onEnded` is
+ * told the endpoints removed. Once per process, started after boot() (instrumentation-node.ts, which passes push's
+ * forgetSubscriptions: taking it as an argument keeps this file from importing push.ts, which imports it). A failure
+ * is logged and tried again at the next run.
+ */
+export function scheduleSessionPurge(onEnded: (endpoints: string[]) => void): void {
   if (g.__rtmPurge) return;
+  const s = store();
   const purge = () => {
-    s.purgeSessions(new Date()).then(forgetSubscriptions).catch((e: unknown) => {
+    s.purgeSessions(new Date()).then(onEnded).catch((e: unknown) => {
       console.error(`Session purge failed: ${e instanceof Error ? e.message : "unknown error"}`);
     });
   };

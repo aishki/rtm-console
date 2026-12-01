@@ -155,14 +155,41 @@ describe("signIn", () => {
     expect(await signIn(deps(), { domainId: "nope", password: PASSWORD }, meta)).toEqual({ status: 404, error: UNKNOWN });
   });
 
-  it("answers 404 for the right password when the person is no longer on the floor", async () => {
-    const d = deps({ floor: () => otherFloor });
+  it("answers 404 for an ID not on the floor and not listed without asking CGSAuth", async () => {
+    const cgs = seed();
+    const calls = (["associate", "credential", "throttle", "addFailure", "lock", "audit"] as const).map(m => vi.spyOn(cgs, m));
+    const d = deps({ cgs, floor: () => otherFloor });
+    expect(await signIn(d, { domainId: ID, password: "nope" }, meta)).toEqual({ status: 404, error: UNKNOWN });
+    expect(await signIn(d, { domainId: ID, password: PASSWORD }, meta)).toEqual({ status: 404, error: UNKNOWN });
+    for (const c of calls) expect(c).not.toHaveBeenCalled();
+    expect(cgs.events).toEqual([]);
+    expect(cgs.throttles.size).toBe(0);
+    expect(d.created).toEqual([]);
+  });
+
+  it("answers 404 for the right password when the person leaves the floor while CGSAuth answers", async () => {
+    let calls = 0;
+    // On the floor for the check before the password, gone by the check after it.
+    const d = deps({ floor: () => (calls++ === 0 ? floor : otherFloor) });
     expect(await signIn(d, { domainId: ID, password: PASSWORD }, meta)).toEqual({ status: 404, error: UNKNOWN });
     expect(d.created).toEqual([]);
   });
 
-  it("answers 503 with the starting text while the floor is not loaded", async () => {
-    expect(await signIn(deps({ floor: () => null }), { domainId: ID, password: PASSWORD }, meta)).toEqual({ status: 503, error: STARTING });
+  it("answers 503 with the starting text while the floor is not loaded, without asking CGSAuth", async () => {
+    const cgs = seed();
+    const verify = vi.spyOn(cgs, "credential");
+    expect(await signIn(deps({ cgs, floor: () => null }), { domainId: ID, password: PASSWORD }, meta)).toEqual({ status: 503, error: STARTING });
+    expect(verify).not.toHaveBeenCalled();
+    expect(cgs.events).toEqual([]);
+  });
+
+  it("checks a listed Admin's password while the floor is not loaded", async () => {
+    const cgs = seed();
+    const verify = vi.spyOn(cgs, "credential");
+    const r = await signIn(deps({ cgs, floor: () => null }), { domainId: ADMIN, password: "nope" }, meta);
+    // The Admin has no credential in the seed: CGSAuth was asked and said unknown.
+    expect(verify).toHaveBeenCalledWith(ADMIN);
+    expect(r).toEqual({ status: 404, error: UNKNOWN });
   });
 
   it("answers 429 on the 11th attempt in a minute and audits it", async () => {

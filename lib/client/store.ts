@@ -137,6 +137,8 @@ let retry: ReturnType<typeof setTimeout> | null = null;
 
 /** While the floor is still loading, try again this often. */
 const STARTING_RETRY_MS = 15_000;
+/** Not on the floor: try again this often, so the person gets back in when the floor changes back. */
+const NO_ACCESS_RETRY_MS = 60_000;
 /** A stream the server closed (a restart, a session that ended): check again after this long. */
 const CLOSED_RETRY_MS = 5_000;
 
@@ -149,11 +151,11 @@ export function toSignIn(): void {
   window.location.assign(`/?next=${encodeURIComponent(window.location.pathname + window.location.search)}`);
 }
 
-/** Signed in but not let onto the floor. While the floor is starting, keep trying every 15 seconds. */
+/** Signed in but not let onto the floor. Keep trying: every 15 seconds while it starts, every minute when not on it. */
 export function denied(kind: DeniedKind): void {
   disconnect();
   useConsole.setState({ status: kind });
-  if (kind === "starting") retry = setTimeout(() => void connect(), STARTING_RETRY_MS);
+  retry = setTimeout(() => void connect(), kind === "starting" ? STARTING_RETRY_MS : NO_ACCESS_RETRY_MS);
 }
 
 /** Open the server stream. The browser reconnects by itself and gets a fresh snapshot each time. */

@@ -95,8 +95,8 @@ export async function checkDomainId(
 }
 
 /**
- * Step 2: check the password against CGSAuth (its lockout and audit included), then the role rules, then open a
- * session. Returns the cookie value to set; only its hash is stored.
+ * Step 2: for an unlisted ID the role rules first, then the password against CGSAuth (its lockout and audit included),
+ * then the role rules again, then open a session. Returns the cookie value to set; only its hash is stored.
  */
 export async function signIn(
   deps: LoginDeps,
@@ -122,6 +122,16 @@ export async function signIn(
   }
   limits.login.hit(key, t);
   limits.loginId.hit(domainId, t);
+
+  // Someone on neither list who would not get onto the floor is refused before CGSAuth is asked, so a guess at an
+  // off-floor ID never counts towards that account's lockout or writes an audit row. The check after the password
+  // still runs: the floor can change while CGSAuth answers.
+  const listed = deps.lists.admins.has(domainId) || deps.lists.seniors.has(domainId);
+  if (!listed) {
+    const before = identify(deps.floor(), domainId, deps.lists);
+    if (before === "starting") return { status: 503, error: STARTING_TEXT };
+    if (!before) return { status: 404, error: UNKNOWN_TEXT };
+  }
 
   try {
     const password = typeof body.password === "string" ? body.password : "";

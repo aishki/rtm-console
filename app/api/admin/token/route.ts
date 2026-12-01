@@ -10,7 +10,8 @@ const status = (e: unknown) => Number((e instanceof Error ? e.message : "").matc
 /**
  * Replace an org's Genesys bearer token without restarting the server: { secret, token, org? }.
  * `org` defaults to the org the floor watches. Guarded by RTM_ADMIN_SECRET rather than the
- * session, because "View as" lets anyone be Admin until SSO exists. Before the token is kept, it
+ * session's role: the proxy only checks that a session cookie is present, and the secret is what
+ * limits this to the people who run the server. Before the token is kept, it
  * must do what the feed does first, in that org's region: find the watched queues and read their
  * live numbers. A token Genesys accepts can still fail that, for example another user's saved
  * view (404), the wrong org, or an account without analytics permission (403). Queues in

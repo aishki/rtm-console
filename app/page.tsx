@@ -8,7 +8,12 @@ import { readSession } from "@/lib/server/session";
 export default async function Home({ searchParams }: { searchParams: Promise<{ next?: string | string[] }> }) {
   const raw = (await searchParams).next;
   const next = Array.isArray(raw) ? raw[0] : raw;
-  const session = await readSession();
+  // A database outage must not turn the sign-in screen into an error page: show it, and sign-in itself answers 503.
+  const session = await readSession().catch((e: unknown) => {
+    console.error(`Sign-in screen could not read the session: ${e instanceof Error ? e.name : "unknown error"}`);
+    return null;
+  });
+  // Outside the catch on purpose: redirect() works by throwing.
   if (session && !("denied" in session)) redirect(landingFor(next, session.me.role));
   return <SignIn next={next === undefined ? undefined : safeNext(next)} supportUrl={env().NEXT_PUBLIC_SUPPORT_URL} />;
 }

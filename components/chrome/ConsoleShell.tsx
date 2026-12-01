@@ -37,7 +37,8 @@ function Footer() {
 
 /**
  * Signed in but not let onto the floor: the server's text full-page, instead of the console. No access offers Sign out
- * (a shared PC needs the next person to get in); while the floor is starting the store tries again every 15 seconds.
+ * (a shared PC needs the next person to get in). The store tries again every 15 seconds while the floor is starting
+ * and every minute when the person is not on it, and the console comes back once they are let in.
  */
 function DeniedPage({ kind }: { kind: DeniedKind }) {
   const [leaving, setLeaving] = useState(false);
