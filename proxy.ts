@@ -2,12 +2,13 @@ import { type NextRequest, NextResponse } from "next/server";
 import { SESSION_COOKIE, looksLikeSession } from "@/lib/server/auth/cookie";
 
 // The sign-in wall: until a browser holds a session cookie, every page sends it to the sign-in
-// screen at "/" and every API route answers 401. Only "/" and its sign-in routes get through, plus
+// screen at "/" and every API route answers 401. Only "/", its sign-in routes and sign-out get through, plus
 // /api/desktop: the agent desktop app has no browser to sign in, so those routes check their own key.
 // This only checks the cookie's shape (proxy stays edge-safe, with no database); every route then
 // checks the session itself (lib/server/guard.ts).
 
-const OPEN = new Set(["/", "/api/login", "/api/login/check"]);
+// Sign-out stays reachable with a stale or odd cookie: it only deletes a row by the hash of a session-shaped cookie.
+const OPEN = new Set(["/", "/api/login", "/api/login/check", "/api/logout"]);
 
 export function proxy(request: NextRequest) {
   if (looksLikeSession(request.cookies.get(SESSION_COOKIE)?.value)) return NextResponse.next();

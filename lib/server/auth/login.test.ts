@@ -60,8 +60,8 @@ describe("checkDomainId", () => {
     expect(await checkDomainId(deps(), 42, "ip", now)).toEqual({ status: 404, error: UNKNOWN });
   });
 
-  it("answers 200 with the normalised ID and initials for an associate with a credential on the floor", async () => {
-    expect(await checkDomainId(deps(), " ag12345\n", "ip", now)).toEqual({ status: 200, domainId: ID, initials: "AL" });
+  it("answers 200 with the normalised ID and its two letters for an associate with a credential on the floor", async () => {
+    expect(await checkDomainId(deps(), " ag12345\n", "ip", now)).toEqual({ status: 200, domainId: ID, initials: "AG" });
   });
 
   it("answers the same 404 when the associate is not on the floor and not listed", async () => {
@@ -76,12 +76,22 @@ describe("checkDomainId", () => {
     expect(await checkDomainId(deps({ floor: () => null }), ID, "ip", now)).toEqual({ status: 503, error: STARTING });
   });
 
+  it("answers every unlisted ID the same 503 while the floor starts, without asking CGSAuth", async () => {
+    const cgs = seed();
+    const asked = [vi.spyOn(cgs, "associate"), vi.spyOn(cgs, "credential")];
+    const d = deps({ cgs, floor: () => null });
+    expect(await checkDomainId(d, ID, "ip", now)).toEqual({ status: 503, error: STARTING });
+    expect(await checkDomainId(d, "AG00000", "ip", now)).toEqual({ status: 503, error: STARTING });
+    expect(await checkDomainId(deps({ cgs, floor: () => ({ ...floor, agents: [] }) }), "AG00000", "ip", now)).toEqual({ status: 503, error: STARTING });
+    for (const spy of asked) expect(spy).not.toHaveBeenCalled();
+  });
+
   it("lets a listed Admin through while the floor is not loaded", async () => {
     const cgs = fakeCgsAuth({
       associates: [{ domainId: ADMIN, firstName: "Ada", lastName: "Min" }],
       credentials: { [ADMIN]: { hash, passwordChangedAt: null, mustChangePassword: false } },
     });
-    expect(await checkDomainId(deps({ cgs, floor: () => null }), ADMIN, "ip", now)).toEqual({ status: 200, domainId: ADMIN, initials: "AM" });
+    expect(await checkDomainId(deps({ cgs, floor: () => null }), ADMIN, "ip", now)).toEqual({ status: 200, domainId: ADMIN, initials: "AG" });
   });
 
   it("answers 503 with the unavailable text when CGSAuth is unset or down", async () => {
@@ -158,6 +168,24 @@ describe("signIn", () => {
     const r = await signIn(d, { domainId: ID, password: PASSWORD }, meta);
     expect(r.status).toBe(429);
     expect(cgs.events.at(-1)).toEqual({ domainId: ID, outcome: "rate_limited", ip: "10.0.0.1", userAgent: "vitest" });
+  });
+
+  it("answers 429 on the 21st attempt at one Domain ID however many IPs it comes from, and audits it", async () => {
+    const cgs = seed();
+    const d = deps({ cgs });
+    for (let i = 0; i < 20; i++) {
+      expect((await signIn(d, { domainId: ID, password: "nope" }, { ...meta, ip: `10.0.1.${i}` })).status).not.toBe(429);
+    }
+    const r = await signIn(d, { domainId: ID, password: PASSWORD }, { ...meta, ip: "10.0.1.99" });
+    expect(r.status).toBe(429);
+    expect(cgs.events.at(-1)).toEqual({ domainId: ID, outcome: "rate_limited", ip: "10.0.1.99", userAgent: "vitest" });
+  });
+
+  it("counts a Domain ID however it is typed in one bucket", async () => {
+    const d = deps();
+    for (let i = 0; i < 10; i++) await signIn(d, { domainId: "ag12345", password: "nope" }, { ...meta, ip: `10.0.2.${i}` });
+    for (let i = 0; i < 10; i++) await signIn(d, { domainId: " AG12345\n", password: "nope" }, { ...meta, ip: `10.0.3.${i}` });
+    expect((await signIn(d, { domainId: "Ag12345", password: PASSWORD }, { ...meta, ip: "10.0.4.1" })).status).toBe(429);
   });
 
   it("answers 503 with the unavailable text when CGSAuth is unset, down, or the store fails", async () => {

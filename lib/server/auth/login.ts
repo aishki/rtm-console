@@ -1,5 +1,5 @@
 import type { Floor } from "@/lib/engine/scope";
-import { identify } from "@/lib/engine/identity";
+import { floorReady, identify } from "@/lib/engine/identity";
 import type { SessionRow, Store } from "@/lib/store/store";
 import { safeNext } from "../next";
 import type { CgsAuth } from "./cgsauth";
@@ -30,21 +30,26 @@ export interface LoginDeps {
 type Refusal<S extends number> = { status: S; error: string };
 
 const MINUTE = 60_000;
-// Per IP + Domain ID. Step 1 also has a total, against working through Domain IDs; step 2 is cgsone's figure, and
-// CGSAuth's own lockout stands behind it.
-const g = globalThis as typeof globalThis & { __rtmLoginLimits?: { check: ReturnType<typeof limiter>; login: ReturnType<typeof limiter> } };
-const limits = (g.__rtmLoginLimits ??= {
-  check: limiter(30, 300, MINUTE),
-  login: limiter(10, Number.POSITIVE_INFINITY, MINUTE),
-});
+// Step 1: per IP + Domain ID, and a total against working through Domain IDs. Step 2: per IP + Domain ID (cgsone's
+// figure) and per Domain ID alone, so rotating IPs does not buy more guesses at one account. Step 2 has no total on
+// purpose: a floor shares one office IP and signs in at shift start; spraying is bounded by CGSAuth's per-account
+// lockout and the audit.
+type Limits = { check: ReturnType<typeof limiter>; login: ReturnType<typeof limiter>; loginId: ReturnType<typeof limiter> };
+const g = globalThis as typeof globalThis & { __rtmLoginLimits?: Limits };
+const limits: Limits = (g.__rtmLoginLimits ??= {} as Limits);
+limits.check ??= limiter(30, 300, MINUTE);
+limits.login ??= limiter(10, Number.POSITIVE_INFINITY, MINUTE);
+limits.loginId ??= limiter(20, Number.POSITIVE_INFINITY, MINUTE);
 
 /** Tests only: forget every count. */
 export function resetLimits(): void {
   limits.check.reset();
   limits.login.reset();
+  limits.loginId.reset();
 }
 
-const initialsOf = (a: { firstName: string; lastName: string }) => `${a.firstName.charAt(0)}${a.lastName.charAt(0)}`.toUpperCase();
+/** What the "Signing in as" card shows: the Domain ID's two letters, so step 1 says nothing about the person. */
+const initialsOf = (domainId: string) => domainId.slice(0, 2);
 
 function unavailable(step: string, e: unknown): Refusal<503> {
   // The error's name and message only: never the request body.
@@ -72,6 +77,10 @@ export async function checkDomainId(
   if (wait) return { status: 429, error: busyText(wait) };
   limits.check.hit(key, t);
 
+  // While the floor starts, everyone not on a list gets the same answer, before CGSAuth is asked: no existence signal.
+  const listed = deps.lists.admins.has(domainId) || deps.lists.seniors.has(domainId);
+  if (!listed && !floorReady(deps.floor())) return { status: 503, error: STARTING_TEXT };
+
   let associate, credential;
   try {
     [associate, credential] = await Promise.all([deps.cgs.associate(domainId), deps.cgs.credential(domainId)]);
@@ -82,7 +91,7 @@ export async function checkDomainId(
   const id = identify(deps.floor(), domainId, deps.lists);
   if (id === "starting") return { status: 503, error: STARTING_TEXT };
   if (!id) return { status: 404, error: UNKNOWN_TEXT };
-  return { status: 200, domainId, initials: initialsOf(associate) };
+  return { status: 200, domainId, initials: initialsOf(domainId) };
 }
 
 /**
@@ -102,7 +111,7 @@ export async function signIn(
   const who = { ip: meta.ip, userAgent: meta.userAgent };
 
   const key = `${meta.ip}|${domainId}`, t = now.getTime();
-  const wait = limits.login.wait(key, t);
+  const wait = Math.max(limits.login.wait(key, t), limits.loginId.wait(domainId, t));
   if (wait) {
     try {
       await cgs.audit({ domainId, outcome: "rate_limited", ...who });
@@ -112,6 +121,7 @@ export async function signIn(
     return { status: 429, error: busyText(wait) };
   }
   limits.login.hit(key, t);
+  limits.loginId.hit(domainId, t);
 
   try {
     const password = typeof body.password === "string" ? body.password : "";
@@ -141,6 +151,7 @@ export async function signIn(
     };
     await deps.store.createSession(session);
     limits.login.clear(key);
+    limits.loginId.clear(domainId);
     return { status: 200, next: safeNext(body.next), session, cookie };
   } catch (e) {
     return unavailable("login", e);

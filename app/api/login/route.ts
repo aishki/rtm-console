@@ -1,6 +1,7 @@
 import { cookies } from "next/headers";
 import { cgsAuth } from "@/lib/server/auth/cgsauth";
-import { SESSION_COOKIE, SESSION_MAX_AGE } from "@/lib/server/auth/cookie";
+import { env } from "@/lib/env";
+import { SESSION_COOKIE, SESSION_MAX_AGE, sessionCookieOptions } from "@/lib/server/auth/cookie";
 import { clientIp } from "@/lib/server/auth/limits";
 import { signIn } from "@/lib/server/auth/login";
 import { deny, readJson } from "@/lib/server/guard";
@@ -17,9 +18,8 @@ export async function POST(req: Request) {
     { ip: clientIp(req), userAgent: req.headers.get("user-agent") ?? "" },
   );
   if (r.status !== 200) return deny(r.status, r.error);
-  const secure = new URL(req.url).protocol === "https:" || req.headers.get("x-forwarded-proto") === "https";
   const jar = await cookies();
-  jar.set(SESSION_COOKIE, r.cookie, { path: "/", httpOnly: true, sameSite: "lax", secure, maxAge: SESSION_MAX_AGE });
+  jar.set(SESSION_COOKIE, r.cookie, { ...sessionCookieOptions(env().APP_ENV, req), maxAge: SESSION_MAX_AGE });
   // A shared floor PC: the next person never inherits the last one's "View as".
   jar.delete(VIEW_COOKIE);
   return Response.json({ ok: true, next: r.next });
