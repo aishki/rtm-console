@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import { type ConsoleData, emptyData, mergeMsg } from "@/lib/client/merge";
-import { PERMS } from "@/lib/engine/scope";
 import type { Batch, Runtime } from "./runtime";
 import { type Sent, type Since, newSent, sinceNow, tickMsg } from "./snapshot";
 import { simFloor, viewsOf } from "./streamHarness";
@@ -12,14 +11,14 @@ const wire = (msg: TickMsg): StreamMsg => JSON.parse(JSON.stringify(msg)) as Str
 interface Conn { view: View; sent: Sent; since: Since; data: ConsoleData }
 
 /**
- * What a console shows, in a form two consoles can be compared by. Queue numbers count for the roles
- * with the Console tab; for the others only while a snapshot (`snap`) still sends them.
+ * What a console shows, in a form two consoles can be compared by.
  */
-function shown(d: ConsoleData, view: View, snap: StreamMsg) {
+function shown(d: ConsoleData) {
   return {
     agents: [...d.agents].sort((a, b) => a.id - b.id),
     ledger: d.ledger, incidents: d.incidents, org: d.org, members: d.members, leads: d.leads, unsupervised: d.unsupervised, severalLobs: d.severalLobs,
-    ...((PERMS[view.role].tabs.includes("console") || snap.queues) && { queues: d.queues }),
+    // Roles without the Console tab are sent none, so they end with none.
+    queues: d.queues ?? {},
   };
 }
 
@@ -60,8 +59,8 @@ function playAndCompare(midway?: (rt: Runtime) => void) {
     const snap = wire(tickMsg(rt, c.view, null, last, newSent()));
     const fresh = mergeMsg(emptyData(), snap);
     // The fresh console is the snapshot as sent, not something the merge made up.
-    expect(shown(fresh, c.view, snap)).toEqual(shown({ ...emptyData(), ...snap } as ConsoleData, c.view, snap));
-    expect(shown(c.data, c.view, snap), `${c.view.role} ${c.view.who ?? ""}`).toEqual(shown(fresh, c.view, snap));
+    expect(shown(fresh)).toEqual(shown({ ...emptyData(), ...snap } as ConsoleData));
+    expect(shown(c.data), `${c.view.role} ${c.view.who ?? ""}`).toEqual(shown(fresh));
   }
   // The floor is not empty: the comparisons above are of something.
   const admin = conns.find(c => c.view.role === "admin")!;

@@ -22,4 +22,9 @@ describe("mergeMsg queues", () => {
     const prev = { ...emptyData(), queues: { A: q(1), B: q(2) } };
     expect(mergeMsg(prev, msg({ type: "init", queues: { C: q(3) } })).queues).toEqual({ C: q(3) });
   });
+
+  it("a snapshot without queues clears them", () => {
+    const prev = { ...emptyData(), queues: { A: q(1) } };
+    expect(mergeMsg(prev, msg({ type: "init" })).queues).toEqual({});
+  });
 });
