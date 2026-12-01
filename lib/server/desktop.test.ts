@@ -3,7 +3,7 @@ import type { AgentState, NudgeEvent, RosterAgent, Team } from "@/lib/types";
 import { createEngine } from "@/lib/engine/engine";
 import type { AckVia, Recorder } from "@/lib/engine/record";
 import { teamLines } from "@/lib/feed/teamLines";
-import { RATE_MAX, RATE_MAX_ENTRIES, RATE_WINDOW_MS, TEST_MAX_OPEN, ackNudge, ackTest, keyKind, openNudges, parseDomain, parseRemarks, rateWait, resetRate, resetTest, seedTest, testNudges, tooMany } from "./desktop";
+import { RATE_MAX, RATE_MAX_ENTRIES, RATE_WINDOW_MS, TEST_MAX_OPEN, ackNudge, ackNudgeAcross, ackTest, keyKind, openNudges, openNudgesAcross, parseDomain, parseRemarks, rateWait, resetRate, resetTest, seedTest, testNudges, tooMany } from "./desktop";
 
 const ORG: Team[] = [{ team: "Team Alpha", tl: "Rina Velasco", mgr: "Ava Santiago", lob: "PAP Intake" }];
 const AMARA = "u-amara", JOSH = "u-josh";
@@ -12,7 +12,7 @@ const ROSTER: RosterAgent[] = [
   { uid: JOSH, name: "Lim, Joshua - AG10001", team: "Team Alpha", state: "avail" },
 ];
 
-function setup() {
+function setup(ids?: { n: number }) {
   const acks: { ns: number[]; via: AckVia; who: string | null }[] = [];
   // Only acknowledgements matter here: every other record call does nothing.
   const record = new Proxy({}, {
@@ -20,7 +20,7 @@ function setup() {
   }) as Recorder;
   const sent = new Map<number, NudgeEvent>();
   let published = 0;
-  const engine = createEngine({ nudge: e => sent.set(e.n, e) }, { year: () => 2026, record });
+  const engine = createEngine({ nudge: e => sent.set(e.n, e) }, { year: () => 2026, record, ...(ids && { ids }) });
   engine.reset({ t: 8 * 3600 });
   engine.ingest.onRoster({ org: ORG, agents: ROSTER, people: teamLines(ORG, ROSTER, "") });
   const run = (s: number) => { for (let i = 0; i < s; i++) { engine.ingest.onHeartbeat(); engine.tick(); } };
@@ -171,6 +171,43 @@ describe("acknowledging", () => {
     const toTl = rt.engine.S.ledger.find(r => r.agentId === AMARA && r.stage === "lead")!.n;
     for (const id of [josh, toTl, 99999]) expect(ackNudge(rt, "AH35246", id, null)).toMatchObject({ status: 404 });
     expect(rt.engine.S.ledger.find(r => r.n === josh)!.status).toBe("open");
+  });
+});
+
+describe("an agent on two orgs", () => {
+  // One shared numbering, as the Genesys runtimes have, so a call-out number names one org's row.
+  const two = () => {
+    const ids = { n: 0 };
+    const a = setup(ids), b = setup(ids);
+    a.episode(AMARA, "acw", 120);
+    b.episode(AMARA, "auxp", 300);
+    a.episode(AMARA, "auxb", 900);
+    return { a, b, floors: [a.rt, b.rt] };
+  };
+
+  it("gets both orgs' open nudges, oldest first", () => {
+    const { a, b, floors } = two();
+    const list = openNudgesAcross(floors, "AH35246");
+    expect(list).toHaveLength(3);
+    expect(list.map(x => x.id)).toEqual([...list.map(x => x.id)].sort((x, y) => x - y));
+    expect(list.filter(x => b.engine.S.ledger.some(r => r.n === x.id))).toHaveLength(1);
+    expect(list.filter(x => a.engine.S.ledger.some(r => r.n === x.id))).toHaveLength(2);
+  });
+
+  it("acknowledges by number on the org that holds it, and nowhere else", () => {
+    const { a, b, floors } = two();
+    const onB = openNudges(b.rt, "AH35246")[0]!.id;
+    expect(ackNudgeAcross(floors, "AH35246", onB, "ok")).toMatchObject({ nudge: { id: onB, status: "acked", already_acked: false } });
+    expect(b.acks).toHaveLength(1);
+    expect(a.acks).toHaveLength(0);
+    expect(b.published()).toBe(1);
+    expect(a.published()).toBe(0);
+  });
+
+  it("answers 404 for a number no org has", () => {
+    const { floors } = two();
+    expect(ackNudgeAcross(floors, "AH35246", 99999, null)).toMatchObject({ status: 404 });
+    expect(ackNudgeAcross([], "AH35246", 1, null)).toMatchObject({ status: 404 });
   });
 });
 

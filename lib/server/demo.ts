@@ -2,9 +2,9 @@ import type { EngineState } from "@/lib/engine/escalation";
 import { chainAbove } from "@/lib/engine/scope";
 import type { Engine } from "@/lib/engine/engine";
 import type { FeedSource } from "@/lib/feed/FeedSource";
-import { simulateReplies } from "@/lib/feed/SimFeed";
+import { type SimFeed, simulateReplies } from "@/lib/feed/SimFeed";
 import type { Instance, Perms, Role, RuleId } from "@/lib/types";
-import type { Runtime } from "./runtime";
+import type { DemoRuntime, Runtime } from "./runtime";
 
 // The demo floor's pieces that do not need the server: who the presenter's cues move, and the
 // warm-up that makes the floor look a few hours into a shift.
@@ -112,4 +112,27 @@ export async function warmInChunks(rt: { engine: Engine; feed: FeedSource }, sec
     S.agentsLoading = false;
     engine.rearm();
   }
+}
+
+/**
+ * A presenter's cue on a demo floor (the runtime is the caller's own). "next": the cue agent goes on a break
+ * already past the limit, so the next Overbreak strike fires (nudge, then team lead, then operations and an
+ * incident); nothing after the third. "reset": a fresh cue agent. Null while the demo is still warming.
+ */
+export function demoCue(rt: DemoRuntime, action: "next" | "reset", viewed?: string | null): { cueAgent: string | null; strikes: number } | null {
+  if (rt.demo.warming) return null;
+  const S = rt.engine.S, feed = rt.feed as SimFeed;
+  // In an agent's view the cues move the agent on screen, so the nudge pops up right there.
+  if (action === "next" && viewed && viewed !== rt.demo.cueAgent && S.agents.some(a => a.uid === viewed)) {
+    if (rt.demo.cueAgent) feed.unpin(rt.demo.cueAgent);
+    rt.demo.cueAgent = viewed;
+  }
+  const strikesOf = (uid: string | null) => (uid && S.agents.find(a => a.uid === uid)?.strikes[CUE_RULE]) || 0;
+  if (action === "reset" || !rt.demo.cueAgent) {
+    if (rt.demo.cueAgent) feed.unpin(rt.demo.cueAgent);
+    rt.demo.cueAgent = pickCueAgent(S, rt.demo.cueAgent);
+  } else if (strikesOf(rt.demo.cueAgent) < 3) {
+    feed.cue(rt.demo.cueAgent, "auxb", rt.engine.thr(CUE_RULE) + CUE_OVER);
+  }
+  return { cueAgent: rt.demo.cueAgent, strikes: strikesOf(rt.demo.cueAgent) };
 }

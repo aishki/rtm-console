@@ -19,7 +19,7 @@ import { genesysToken } from "./tokenStore";
 import { DEFAULT_ORG, ORGS, type OrgId, isOrgId, orgOf, queueMapFor, queueNamesFor } from "@/lib/orgs";
 import type { FloorChoice } from "./floor";
 import { demoSeed } from "@/lib/feed/demoSeed";
-import { CUE_OVER, CUE_RULE, type DemoState, SHIFT_START, WARM_SECONDS as DEMO_WARM_SECONDS, pickCueAgent, warmInChunks } from "./demo";
+import { type DemoState, SHIFT_START, WARM_SECONDS as DEMO_WARM_SECONDS, pickCueAgent, warmInChunks } from "./demo";
 import { floorDate, floorMidnight, floorSeconds } from "@/lib/floorTime";
 import { recordingEvents } from "@/lib/feed/recordingEvents";
 import { env } from "@/lib/env";
@@ -350,6 +350,9 @@ export const connectedOrgs = (): OrgId[] => ORGS.map(o => o.id).filter(org => !!
 /** An org's running floor, if it has started. */
 export const orgRuntime = (org: OrgId): Runtime | undefined => registry.orgs[org];
 
+/** Every org runtime that is running: what the desktop app and the admin tools read (never a private floor). */
+export const runningOrgRuntimes = (): Runtime[] => connectedOrgs().map(orgRuntime).filter((rt): rt is Runtime => !!rt);
+
 /** Each connected org's engine state, or null while its floor has not started. */
 export const orgFloors = (): { org: OrgId; floor: Floor | null }[] => connectedOrgs().map(org => ({ org, floor: registry.orgs[org]?.engine.S ?? null }));
 
@@ -472,30 +475,6 @@ export function setFloorSource(source: FloorSource, org: OrgId = registry.org, b
 
 /** The demo floor, while it is the floor on screen. */
 export const demoFloor = (): DemoRuntime | undefined => (registry.source === "demo" ? registry.floors.demo : undefined);
-
-/**
- * A presenter's cue on the demo floor. "next": the cue agent goes on a break already past the limit,
- * so the next Overbreak strike fires (nudge, then team lead, then operations and an incident); nothing
- * after the third. "reset": a fresh cue agent. Null while there is no warmed demo floor.
- */
-export function demoCue(action: "next" | "reset", viewed?: string | null): { cueAgent: string | null; strikes: number } | null {
-  const rt = demoFloor();
-  if (!rt || rt.demo.warming) return null;
-  const S = rt.engine.S, feed = rt.feed as SimFeed;
-  // In an agent's view the cues move the agent on screen, so the nudge pops up right there.
-  if (action === "next" && viewed && viewed !== rt.demo.cueAgent && S.agents.some(a => a.uid === viewed)) {
-    if (rt.demo.cueAgent) feed.unpin(rt.demo.cueAgent);
-    rt.demo.cueAgent = viewed;
-  }
-  const strikesOf = (uid: string | null) => (uid && S.agents.find(a => a.uid === uid)?.strikes[CUE_RULE]) || 0;
-  if (action === "reset" || !rt.demo.cueAgent) {
-    if (rt.demo.cueAgent) feed.unpin(rt.demo.cueAgent);
-    rt.demo.cueAgent = pickCueAgent(S, rt.demo.cueAgent);
-  } else if (strikesOf(rt.demo.cueAgent) < 3) {
-    feed.cue(rt.demo.cueAgent, "auxb", rt.engine.thr(CUE_RULE) + CUE_OVER);
-  }
-  return { cueAgent: rt.demo.cueAgent, strikes: strikesOf(rt.demo.cueAgent) };
-}
 
 /**
  * Reconnect an org's Gencloud feed after its token was replaced, or every running org's after the

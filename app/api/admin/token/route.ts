@@ -1,15 +1,15 @@
 import { gencloudClient } from "@/lib/feed/GencloudFeed";
 import type { WatchedQueue } from "@/lib/feed/gencloud/client";
 import { isOrgId, orgOf } from "@/lib/orgs";
-import { deny, readJson } from "@/lib/server/guard";
-import { activeOrg, gencloudConfig, orgApiBase, restartGencloud } from "@/lib/server/runtime";
+import { deny, readJson, signedIn } from "@/lib/server/guard";
+import { gencloudConfig, orgApiBase, orgRuntime, restartGencloud, startOrg } from "@/lib/server/runtime";
 import { saveGenesysToken, validAdminSecret } from "@/lib/server/tokenStore";
 
 const status = (e: unknown) => Number((e instanceof Error ? e.message : "").match(/HTTP (\d+)/)?.[1] ?? 0);
 
 /**
  * Replace an org's Genesys bearer token without restarting the server: { secret, token, org? }.
- * `org` defaults to the org the floor watches. Guarded by RTM_ADMIN_SECRET rather than the
+ * `org` defaults to the org the caller is viewing (commercial when they are on none). Guarded by RTM_ADMIN_SECRET rather than the
  * session's role: the proxy only checks that a session cookie is present, and the secret is what
  * limits this to the people who run the server. Before the token is kept, it
  * must do what the feed does first, in that org's region: find the watched queues and read their
@@ -18,12 +18,15 @@ const status = (e: unknown) => Number((e instanceof Error ? e.message : "").matc
  * divisions the token may not read are left out, as the feed does, and counted.
  */
 export async function POST(req: Request) {
+  // Not authorize(): the caller's own floor may be the org with no token yet, which is what this saves.
+  const session = await signedIn();
+  if (session instanceof Response) return session;
   const body = await readJson(req);
   const secret = typeof body.secret === "string" ? body.secret : "";
   const token = typeof body.token === "string" ? body.token.trim().replace(/^Bearer\s+/i, "") : "";
   if (!validAdminSecret(secret)) return deny(401, "Wrong admin secret.");
   if (body.org !== undefined && !isOrgId(body.org)) return deny(400, "Unknown org.");
-  const org = isOrgId(body.org) ? body.org : activeOrg();
+  const org = isOrgId(body.org) ? body.org : session.me.org ?? "commercial";
   const { name, region } = orgOf(org);
   if (!token) return deny(400, "Paste a bearer token.");
 
@@ -70,6 +73,7 @@ export async function POST(req: Request) {
   if (readable.length === 0) return deny(400, `${who ?? "This account"} is not allowed to read the watched queues' statistics in Genesys (analytics permission).`);
 
   saveGenesysToken(org, token);
-  restartGencloud(org);
+  // A token saved while the server runs brings its org up without a restart; a running org reconnects with it.
+  if (orgRuntime(org)) restartGencloud(org); else startOrg(org);
   return Response.json({ ok: true, org, who: who ?? null, genesysOrg: genesysOrg ?? null, queues: readable.length, forbidden: forbidden.length });
 }
