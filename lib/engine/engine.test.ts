@@ -676,11 +676,11 @@ describe("queue membership and per-queue counts", () => {
     e.ingest.onRoster({ org: ORG, agents: ROSTER, people: teamLines(ORG, ROSTER, "") });
     expect(e.S.rosterRev).toBe(first + 1);
     e.reset({ t: 0 });
-    expect(e.S.rosterRev).toBe(first + 1);
+    expect(e.S.rosterRev).toBe(first + 2);
     expect(e.S.members).toEqual({});
     expect(e.S.queues).toEqual({});
     e.ingest.onRoster({ org: ORG, agents: ROSTER, people: teamLines(ORG, ROSTER, "") });
-    expect(e.S.rosterRev).toBe(first + 2);
+    expect(e.S.rosterRev).toBe(first + 3);
   });
 
   it("stores per-queue counts with the floor numbers", () => {

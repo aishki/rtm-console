@@ -293,3 +293,20 @@ describe("tickMsg ledger and incidents across ticks", () => {
     expect(bea.incidents).toBeUndefined();
   });
 });
+
+describe("a reset counts as a roster change", () => {
+  it("a leader's next tick carries the full queues and org", async () => {
+    const { simFloor } = await import("./streamHarness");
+    const { sinceNow } = await import("./snapshot");
+    const { rt, second } = simFloor({ agents: 32, seconds: 60, seed: 1 });
+    const view: View = { role: "admin", who: null };
+    const sent = newSent();
+    tickMsg(rt, view, null, second(), sent);
+    const since = sinceNow(rt);
+    rt.engine.reset({ t: 9 * 3600 });
+    rt.engine.S.queues = { Q1: { waiting: 2 } as never };
+    const msg = tickMsg(rt, view, since, second(), sent);
+    expect(msg.queues).toEqual(rt.engine.S.queues);
+    expect(msg.org).toEqual([]);
+  });
+});
