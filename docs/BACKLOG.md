@@ -1,6 +1,6 @@
 # RTM Console · Backlog
 
-Everything still open as of **1 December 2026** (items 31 to 34 and the `next` version reviewed that day; the other items were last reviewed on 10 November, unless they give a later date). Done items are listed at the end (Section 8) so their numbers stay stable.
+Everything still open as of **2 December 2026** (sign-in, items 2 and 23, moved to Section 8 that day), with items 31 to 34 and the `next` version last reviewed on 1 December (the other items were last reviewed on 10 November, unless they give a later date). Done items are listed at the end (Section 8) so their numbers stay stable.
 
 Related: [README](../README.md) (code layout, API reference, backend task list) · [Data architecture](data-architecture.md) (data model, database options, open decisions) · [Simulation Guide](RTM_Console_Simulation_Guide.pdf).
 
@@ -11,14 +11,14 @@ Related: [README](../README.md) (code layout, API reference, backend task list) 
 - **Tests:** 369 (345 unit, 24 PostgreSQL integration). Typecheck and lint pass.
 - **Merged 10 Nov 2026 (PR #55), not yet redeployed:** multi-pick LOB and queue filters on the agent grid; agent name or ID search on Agents with incident reports, the investigation register and the Instance Ledger; multi-pick queue filters on the register and the ledger, whose filters now sit in the table panel. AHT and adherence show **N/A** instead of the old 420s and 96% defaults, and an Offline agent with no calls today shows N/A for every number (items 9 and 30).
 - **Pull requests merged:** up to #62. Those after #54 are merged but not recorded here as deployed: check the server's commit before the next deploy.
-- **Not built:** sign-in (item 2, on hold), the incident-report form (item 7), history screens (item 28), and the Genesys parts that need conversation and adherence data (items 9 and 10).
+- **Built, not merged or deployed (2 Dec 2026):** sign-in with CGSAuth, on branch `feat/cgsauth-sign-in` (items 2 and 23, Section 8). It adds two migrations, `app_session`, sign-in routes and a new sign-in screen, and drops `RTM_SITE_PASSWORD`. The migrations and the PostgreSQL integration suite have not run on a real database yet.
+- **Not built:** the incident-report form (item 7), history screens (item 28), and the Genesys parts that need conversation and adherence data (items 9 and 10).
 
 ## 1. Before a wider rollout
 
 | # | Item | Notes | Where in the code |
 | --- | --- | --- | --- |
 | 1 | **Gencloud feed adapter** | No longer a stub: the live adapter is merged (PR #7), with real state mapping and service level (PR #16) and paced startup requests (PR #17). Still missing the parts that need conversation and adherence data (items 9 and 10). The Genesys access decisions (sign-in type, topics, limits) are still open | `lib/feed/GencloudFeed.ts`, constructed in `createLive()` in `lib/server/runtime.ts` |
-| 2 | **SSO sign-in and roles (RBA)** | **On hold (9 Nov 2026).** Anyone can pick any role with the "View as" selector. **Plan (2026-11-09):** sign in with CGSAuth, which confirms identity only (Domain ID, name, manager's Domain ID; no roles). Match the Domain ID to `person.domain_id` to get the Genesys user. Work out the role from the reporting lines with the rules "View as" already uses (`peopleFor` in `lib/engine/scope.ts`): direct reports on the floor = Team Lead, above a Team Lead = Manager, else agent. Admin and Senior Leader come from an allowlist the console keeps. Screen permissions stay as `PERMS` has them. "View as" becomes admin and developer only. Caveats: about 35% of agents have no supervisor in Genesys; the chain above a Team Lead reaches directors; one Domain ID can be in several orgs; a role saved at sign-in lags the database until the next sign-in. Closes item 23. Also add CSRF protection and rate limiting. Once in, make an unknown person a rejection instead of snapping to the first person for the role | `readSession()` in `lib/server/session.ts`; `resolveView()` in `lib/engine/scope.ts` |
 
 ## 2. Product gaps
 
@@ -33,7 +33,6 @@ Related: [README](../README.md) (code layout, API reference, backend task list) 
 | 13 | **Elevance Sans font** | Files were never supplied; the system font renders instead. Add the `@font-face` to `app/globals.css` when they arrive |
 | 14 | **Smaller `bits-logo.png`** | The committed logo is 2.7 MB and could be replaced with a smaller export |
 | 22 | **Rule overrides: Managers edit any Tower** | Phase 1 step 4 (9 Nov 2026). The decision is that a Manager edits only their own Towers, Sub-Towers and LOBs, but nothing links a Manager to a Tower yet, so any Manager can change any override. Needs that link (from the reporting lines or a list per Tower) before it can be enforced (`patchOverride()` in `app/api/rules/route.ts`) |
-| 23 | **Admins and Senior Leaders audited by role only** | Since PR #52 every audited change keeps who (`actor_id`) and in what role (`actor_role`), and `changed_by` is filled for anyone with a `person` row. An Admin or Senior Leader has no person in the console's view, so their entries say only "admin" or "senior". Closes with sign-in that names each Admin (CGSAuth), then their Domain ID as `actor_id` |
 | 24 | **Rule overrides: not tried in a browser** | The Rules tab's override rows, the place picker and the "Several LOBs" CSV are covered by tests but were never clicked through: the local database has no queue map yet. Upload the mapping workbook on the Console, then add, change and remove an override on the Rules tab |
 | 25 | **Floor call-outs for a group: who sees them** | A queue rule that fires for a Tower, Sub-Tower or LOB is a floor call-out, so every leader role sees it, not only that group's leaders. Scope it to the group once leaders are linked to Towers (item 22) (`inScope()` in `lib/engine/scope.ts`) |
 | 26 | **Admin screen for alert routes and the state mapping** | `notification_route_step` (who each strike reaches) and `status_mapping` (Genesys status to console state) are in the database but the app uses its own copy in the code (`stageFor()` in `lib/engine/escalation.ts`, `lib/feed/gencloud/state.ts`), so editing a row changes nothing. A test fails if they disagree. Build a screen to edit them, and have the engine and the feed load them from the tables at start-up. `genesys_region` is likewise a copy of `lib/orgs.ts` |
@@ -66,7 +65,6 @@ Settled and taken off this list: the database (PostgreSQL), the org structure (G
 | Adherence source | WFM | Item 9 |
 | Agreed status mapping | WFM | Item 12 |
 | One floor or one set of numbers per LOB | WFM, Operations | Item 11 |
-| Role matching for sign-in, and the Admin and Senior Leader list | IT, BITS, Operations | Item 2 |
 | Which Towers, Sub-Towers and LOBs each Manager owns | WFM, Operations | Items 22 and 25 |
 
 ## 5. Small open points
@@ -86,7 +84,9 @@ Settled and taken off this list: the database (PostgreSQL), the org structure (G
 - **Item 32:** update `next` to 16.4.6, with `eslint-config-next`. Never `npm audit fix --force`.
 - **Item 24:** click through rule overrides in a browser, now that the queue map exists.
 - **Item 7:** the incident-report form, with reassigning an incident's owner (item 27).
-- **Item 2:** sign-in, when it comes off hold.
+- **Sign-in (branch `feat/cgsauth-sign-in`), before it merges:** regenerate `lib/db/schema.ts`, run both migrations up, down and up and the PostgreSQL integration suite on a real database, and sign in once in a browser with a real account.
+- **Deploying sign-in:** run both migrations (`1794190000000_sign_in`, `1794190000001_push_signed_in`; the second deletes saved desktop-alert subscriptions, so each browser registers again). Set `MONGODB_URI_CGSAUTH` (the production CGSAuth, `mongodb+srv` or `tls=true`), `RTM_ADMIN_IDS` and `RTM_SENIOR_IDS`, and optionally `NEXT_PUBLIC_SUPPORT_URL`. Remove `RTM_SITE_PASSWORD`. Open egress from CGSPH to Atlas. Leave `NEXT_PUBLIC_VIEW_AS` off.
+- **After sign-in:** CSRF protection beyond SameSite=Lax, and a screen for the Admin and Senior lists.
 
 ## 7. Things to remember
 
@@ -103,11 +103,13 @@ Settled and taken off this list: the database (PostgreSQL), the org structure (G
 
 | # | Item | How it was closed |
 | --- | --- | --- |
+| 2 | **Sign-in and roles (RBA)** | Built 2 December 2026 on `feat/cgsauth-sign-in` (not merged or deployed). People sign in with their CGSAuth Domain ID and password, a 12-hour session is kept in `app_session`, and CGSAuth is asked again at most every 5 minutes. The role comes from the floor: Domain IDs in `RTM_ADMIN_IDS` and `RTM_SENIOR_IDS` are Admin and Senior Leader, then the Genesys reporting lines give Team Lead, Manager or Agent. "View as" is for signed-in Admins only, with `NEXT_PUBLIC_VIEW_AS=1`. Sign-in is rate limited (10 a minute per IP address and ID, 20 per ID) and uses cgsone's lockout (10 wrong passwords, 15 minutes). Replaces the shared password wall (`RTM_SITE_PASSWORD`). **Left over:** (a) CSRF protection beyond SameSite=Lax; (b) a screen for the Admin and Senior lists; (c) CGSPH egress to Atlas, and the production CGSAuth address; (d) regenerate `lib/db/schema.ts` and run both migrations up, down and up, plus the PostgreSQL integration suite, on a real database (none ran in development); (e) an end-to-end browser sign-in with a real account. Known trade-off: if a Genesys account is misnamed so that its Domain ID matches another person's, the higher role wins |
 | 3 | **Database** | PostgreSQL, decided October 2026. Phases 0 to 3 (24 tables) merged in PRs #39 to #52 and deployed to CGSPH on 9 November 2026 |
 | 4 | **Real IDs instead of names** | Agents, call-outs and incidents are keyed by Genesys user ID (PR #46) |
 | 5 | **Shift start and end** | One shift is one US Eastern day. At Eastern midnight the live floor starts a new `shift` row, strikes start again at zero and raw events are cleared (PRs #36 and #51). The simulator and replays do not roll over |
 | 6 | **Org structure source** | Supervisors come from Genesys, with the CGS directory filling gaps (PR #48); Towers, Sub-Towers and LOBs come from the WFM mapping workbook (PR #49). About 35% of agents still have no supervisor in Genesys and reach admins only |
 | 14 | **Logos in the repo** | Committed in PR #5. The smaller `bits-logo.png` stays open above |
 | 18 | **Unused `opssup-logo.png`** | Removed from `public/assets/logos` |
-| 19 | **Desktop alerts: production readiness** | Marked complete by the owner on 23 November 2026. Merged in PR #10; nudges go only to the agent they are about (PR #18); subscriptions are saved in `push_subscription`. The Got it, Send reason and Acknowledge buttons were checked on the simulator (9 November 2026). Not done when it was closed: the closed-browser test in Chrome and Edge, and IT's part (allowing the Google and Microsoft push services through the firewall, pre-granting notification permission, keeping Chrome running in the background). Subscriptions still follow the "View as" person until sign-in (item 2, `TODO(SSO)` in `lib/server/push.ts`) |
+| 19 | **Desktop alerts: production readiness** | Marked complete by the owner on 23 November 2026. Merged in PR #10; nudges go only to the agent they are about (PR #18); subscriptions are saved in `push_subscription`. The Got it, Send reason and Acknowledge buttons were checked on the simulator (9 November 2026). Not done when it was closed: the closed-browser test in Chrome and Edge, and IT's part (allowing the Google and Microsoft push services through the firewall, pre-granting notification permission, keeping Chrome running in the background). Subscriptions followed the "View as" person until sign-in; on `feat/cgsauth-sign-in` (item 2) they belong to the signed-in Domain ID, and the `TODO(SSO)` note is closed |
+| 23 | **Admins and Senior Leaders audited by role only** | Closed with sign-in (2 December 2026, same branch). Every audited change now keeps the signed-in person's Domain ID in `audit_event.actor_domain_id`, so an Admin or Senior Leader is named, not only their role. `actor_id` still holds the floor uid (null for them) |
 | 27 | **Incident owner, closing note and comments** | Owner, notes and closing note deployed 9 November 2026 (PR #53). Reassigning stays open above |

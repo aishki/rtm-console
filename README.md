@@ -16,7 +16,7 @@ This README is the developer handoff. It covers what is built, what is stubbed, 
 | Floor data import (Excel template or CSV, 60× replay) | Done |
 | Floor simulator | Done, dev and production |
 | **Gencloud/NiceIEX feed adapter** | **Implemented (v1).** Live: agent presence/routing and queue metrics. See [Backend work 1](#1-gencloud-feed-adapter) for env and run instructions. |
-| **SSO (role and span from the session)** | **Not wired.** See [Backend work 2](#2-sso) |
+| **Sign-in (role and span from the session)** | **Built on `feat/cgsauth-sign-in`, not yet merged or deployed.** People sign in with their CGSAuth Domain ID and password. See [Sign-in](#sign-in) and [Backend work 2](#2-sign-in) |
 | **Persistence** | **Phase 0 done:** rules survive a restart in PostgreSQL (`PERSISTENCE_MODE=postgres`). The shift, ledger and incidents are still in memory. See [Backend work 3](#3-persistence) |
 | Incident-report form ("Open incident draft") | Stub, shows a toast only |
 | Elevance Sans font | Files not supplied; system UI font renders instead |
@@ -55,10 +55,12 @@ npm run dev        # http://localhost:3000
 | `DB_SSLMODE`, `DB_CA_CERT` | TLS to the database. `verify-full` by default; `disable` for the local container. `DB_CA_CERT` adds a certificate authority, such as the RDS bundle. |
 | `DB_MIGRATE_USER`, `DB_MIGRATE_PASSWORD` | The login `npm run db:migrate` uses instead of `DB_USER` (`rtm_migrator` in production, while `DB_USER` is `rtm_app`). Both or neither. The app never uses it. |
 | `NEXT_PUBLIC_FEED=sim` | Start on the floor simulator. Set to a non-"sim" value (e.g., `gencloud`) to start on the Gencloud adapter. An admin can switch between the two while the server runs (see "Switching the data source"). |
-| `NEXT_PUBLIC_VIEW_AS=1` | Dev/admin flag for the "View as" role selector. **Without it every API route answers 401**, because no SSO exists yet. Required for Gencloud development. |
+| `NEXT_PUBLIC_VIEW_AS=1` | Switches on the "View as" role selector, for signed-in Admins only. Without it nobody can view as another role; sign-in works either way. Leave it off in production. |
 | `GENESYS_TOKEN` | Hand-grabbed supervisor bearer token for **Anthem Commercial** from the browser DevTools Network tab (Authorization header of an api.mypurecloud.com request). Short-lived. Seeds Commercial's first start only: a token pasted on `/admin/token` replaces it (see "Refreshing the Genesys token"). `GBD_TOKEN` and `SPECIALTY_TOKEN` do the same for Anthem GBD and Anthem Specialty. |
 | `RTM_ADMIN_SECRET` | Secret for `/admin/token`, at least 16 characters. While unset, the page refuses every request. |
-| `RTM_SITE_PASSWORD` | Password for the wall in front of the whole console (see "Password wall"). **While unset, nobody can get in.** Quote it in `.env.local`: an unquoted `#` starts a comment. |
+| `MONGODB_URI_CGSAUTH` | The CGSAuth MongoDB connection string, where Domain IDs and passwords are checked (see "Sign-in"). A `mongodb+srv://` address, or one with `tls=true`; a plain `mongodb://` without TLS is refused outside development and test. **While unset, sign-in answers "unavailable" and nobody can get in.** Quote it in `.env.local`. Never commit the real one. |
+| `RTM_ADMIN_IDS`, `RTM_SENIOR_IDS` | Comma-separated Domain IDs (e.g. `AG12345,AG54321`) who sign in as Admin and as Senior Leader. Entries that are not two letters and five digits are ignored. Everyone else gets Team Lead, Manager or Agent from the Genesys reporting lines. |
+| `NEXT_PUBLIC_SUPPORT_URL` | Optional. Where the sign-in screen's help link goes: an `https://` page or a `mailto:` link. |
 | `GENCLOUD_API_BASE` | Overrides Anthem Commercial's API address (default `https://api.mypurecloud.com`). The other orgs' addresses are in `lib/orgs.ts`. |
 | `RTM_VIEW_CONFIG_ID` | Saved "CSBDProviderData" view ID (default: `9c9f8fd2-acab-4282-9442-ddba152f9c18`, the 90-queue voice-floor view). Only used while no queue map is uploaded: the live feed watches the queue map's queues (see "Queue mapping"). A saved view belongs to the Genesys user who saved it, so other users' tokens get a 404 for it. |
 | `RTM_TIME_ZONE` | The floor's time zone, an IANA name (default: `America/New_York`). Sets the shift clock, the start of "today" for the queue numbers, and snapshot file names, whatever the server's own zone. |
@@ -80,11 +82,11 @@ The brand logo PNGs are in `public/assets/logos/`: `carelon-global-solutions.png
 
 In `next dev` a dark strip with a striped edge sits above the navbar. It holds the developer controls, so the context bar under the navbar keeps only what production needs (role, desktop-alert opt-in, feed status, shift clock):
 
-- **View as:** the role and person to view the console as (needs `NEXT_PUBLIC_VIEW_AS=1`).
+- **View as:** the role and person to view the console as. Only for a signed-in Admin, and only with `NEXT_PUBLIC_VIEW_AS=1`.
 - **Data:** Live Genesys or Simulation (below). Only an Admin can switch it.
 - **Notifications:** switches that mute floor toasts, the nudge pop-up and desktop alerts in this browser. Toasts from your own clicks still show. The choice is saved in the browser.
 
-Production builds never show the bar, and every notification stays on there. It is marked `TODO(prod)` in `components/chrome/DevBar.tsx` and `lib/client/devSettings.ts` for removal before go-live. Until SSO exists, that also means a production build has no "View as".
+Production builds never show the bar, and every notification stays on there. It is marked `TODO(prod)` in `components/chrome/DevBar.tsx` and `lib/client/devSettings.ts` for removal before go-live. That also means a production build has no "View as" strip.
 
 ### Switching the data source
 
@@ -96,14 +98,20 @@ An Admin sees a **Data** switch in the dev bar: **Live Genesys** or **Simulation
 - Gencloud keeps running behind a simulation, so its ledger and strikes are there on the way back. A simulation starts fresh every time it is switched on.
 - Desktop alerts follow the floor on screen, so a simulation does raise them. In a production build that means real people can get desktop alerts for invented call-outs while a simulation is on.
 
-### Password wall
+### Sign-in
 
-Every page and API route sits behind one shared password, `RTM_SITE_PASSWORD`. `/` is the lock screen; a browser that has not unlocked is sent there from any page (and returned to that page afterwards), and API calls answer 401.
+People sign in on `/` with their Domain ID and their CGS One App password, checked against CGSAuth (the MongoDB database the CGS One App also uses; set `MONGODB_URI_CGSAUTH`). Every page and API route needs a session: a browser without one is sent to `/` from any page (and returned to that page afterwards), and API calls answer 401. The agent desktop app's `/api/desktop/*` routes are the exception: they have no browser and check their own key.
 
-- The server checks the password and sets an httpOnly cookie for 12 hours. The cookie holds an HMAC keyed by the password, not the password, so changing the password locks every browser out.
-- Ten wrong guesses from one address lock it out for 15 minutes. The address comes from `X-Forwarded-For`, which a caller can fake, so 30 wrong guesses in total also pause every unlock attempt for 15 minutes. Browsers already unlocked are not affected.
-- Static files the lock screen needs (`/_next/static`, `/assets`, `/sw.js`) stay reachable. Everything else goes through `proxy.ts`.
-- This is a shared-password wall, not sign-in: it says nothing about who someone is. Roles still come from "View as" until SSO replaces both.
+- **Two steps.** Step 1 takes the Domain ID (two letters and five digits, e.g. AG12345; lower case, spaces and a pasted newline are fine) and `POST /api/login/check` says whether the ID would get in. The initials shown on step 2 are the ID's two letters. Step 2 takes the password and `POST /api/login` signs in.
+- **Session.** A signed-in browser holds the cookie `rtm_session`: 32 random bytes, httpOnly, SameSite=Lax, valid for 12 hours from sign-in (fixed, not extended). It is Secure everywhere except development and test, where it is Secure only over HTTPS. The server keeps only its SHA-256, in the `app_session` table. CGSAuth is asked about a session at most every 5 minutes: it ends when the person is no longer active and enabled, their credential is gone, or their password changed after sign-in. If CGSAuth cannot be reached, people already signed in stay in. Every 5 minutes the server also deletes expired sessions and sweeps desktop-alert subscriptions left without a session.
+- **Lockout.** Ten wrong passwords in a row lock the account for 15 minutes, the same rule as the CGS One App. The wrong-password message says so ("After 10 failed attempts your account locks for 15 minutes."). A temporary password must be changed in the CGS One App first.
+- **Rate limits** (in memory, per server): sign-in allows 10 a minute for one IP address and Domain ID together and 20 a minute for one Domain ID from anywhere; the Domain ID check allows 30 a minute per IP address and 300 a minute in total. Over the limit the answer is 429. The address is the right-most `X-Forwarded-For` entry, the one our own reverse proxy added.
+- **Roles.** CGSAuth confirms who someone is, not what they may do. The role is worked out from the floor on screen (`identify()` in `lib/engine/identity.ts`): Domain IDs in `RTM_ADMIN_IDS` are Admin and in `RTM_SENIOR_IDS` Senior Leader (the higher role wins if both match); otherwise the Domain ID is matched to `person.domain_id`, and someone with direct reports on the floor is a Team Lead, above a Team Lead a Manager, else an Agent. A Domain ID that is not on the floor is turned away at sign-in with the same "We could not find that Domain ID" text, so the screen does not say who works there. Someone already signed in who later loses access sees "You do not have access to this floor." Just after a restart, before the roster loads, the console says it is starting.
+- **Audit.** Every sign-in attempt is written to CGSAuth's `loginauditlogs` (`success`, `bad_password`, `password_locked`, `rate_limited`; `app: "rtm"`), best effort: a failed write is logged and never blocks sign-in. The console writes only `loginthrottles` and `loginauditlogs` in CGSAuth, and never stores or logs a password. Changes the console audits in PostgreSQL keep the person's Domain ID in `audit_event.actor_domain_id`.
+- **Sign-out** (`POST /api/logout`, always 200) deletes the session, clears the cookie and the "View as" cookie, and deletes that session's desktop-alert subscriptions, so the next person on a shared PC inherits neither.
+- **View as.** Only a signed-in Admin, and only with `NEXT_PUBLIC_VIEW_AS=1`, may view the console as another role or person (`rtm_view` cookie). The Admin's real role decides, so one viewing as a Team Lead can switch back.
+- Static files the sign-in screen needs (`/_next/static`, `/assets`, `/sw.js`) stay reachable. Everything else goes through `proxy.ts`, which only checks the cookie's shape; each route then checks the session in the database.
+- **Not built:** CSRF protection beyond SameSite=Lax, and a screen for the Admin and Senior lists (they are env settings).
 
 ### Genesys orgs
 
@@ -123,7 +131,7 @@ The hand-grabbed token expires after about 8 hours. To replace it without restar
 - The server checks the token in that org's region: Genesys must accept it, and it must find the org's watched queues and read their statistics. The reply names the user and the Genesys org the token belongs to, so a token pasted under the wrong org shows.
 - An accepted token is saved per org (`.rtm/genesys-token` for Commercial, `.rtm/genesys-token.<org>` for the others; gitignored), outlives a restart, and wins over the org's env variable (`GENESYS_TOKEN`, `GBD_TOKEN`, `SPECIALTY_TOKEN`) from then on.
 - That org's Gencloud feed reconnects with it. The floor, ledger, incidents and strikes are kept: a roster resent mid-shift carries each known agent's strikes and shift counters over.
-- The page is guarded by the secret, not the session, because "View as" lets anyone act as Admin until SSO exists.
+- The page is guarded by the secret, not the session, so it still works for an Admin whose session has lapsed or while sign-in is down.
 
 ## Saving a dashboard snapshot
 
@@ -214,7 +222,7 @@ lib/
   import/xlsx.ts                  Reads uploads, builds the template (exceljs)
   csv/parse.ts, csv/export.ts     CSV import and exports
   server/runtime.ts               Engine + feed + 1s timer; live and per-session replay registry
-  server/session.ts               Who is calling (cookies today, SSO later)
+  server/session.ts               Who is calling (the signed-in session; auth/ holds CGSAuth, sessions and limits)
   server/guard.ts                 authorize() / authorizeFor(flag) used by every route
   server/snapshot.ts              Builds the scoped stream messages
   client/store.ts                 Zustand store and the EventSource connection
@@ -245,7 +253,7 @@ Implemented in `lib/feed/GencloudFeed.ts`. It establishes a WebSocket connection
 
 1. **Environment:**
    - `NEXT_PUBLIC_FEED=gencloud` (or any non-"sim" value; dev default is "sim")
-   - `NEXT_PUBLIC_VIEW_AS=1` (required for admin access without SSO)
+   - `NEXT_PUBLIC_VIEW_AS=1` (optional: lets a signed-in Admin use "View as")
    - `GENESYS_TOKEN`: hand-grabbed supervisor bearer token from the browser DevTools Network tab. Grab it from the Authorization header of any api.mypurecloud.com request. Short-lived (typically 8 hours). On bootstrap failure (e.g., expired token), the feed stays silent; paste a fresh token on `/admin/token`.
    - `GENCLOUD_API_BASE`: e.g., `https://api.mypurecloud.com`
    - `RTM_VIEW_CONFIG_ID`: saved "CSBDProviderData" view ID (default: `9c9f8fd2-acab-4282-9442-ddba152f9c18` for the 90-queue voice-floor view). Only used until a queue map is uploaded.
@@ -302,16 +310,13 @@ This is the working mapping until WFM agrees the list (data-architecture.md, dec
 **Authentication (v1 simplified):**
 - Hand-grabbed short-lived bearer token. Production OAuth (client credentials) is a later task.
 
-### 2. SSO
+### 2. Sign-in
 
-Identity today is two cookies set by the dev "View as" selector: `rtm_sid` (random session ID) and `rtm_view` (`role:person`). Both are httpOnly, SameSite=Lax. This is a development convenience and anyone can pick any role.
+Built on `feat/cgsauth-sign-in` (not yet merged or deployed); see [Sign-in](#sign-in) for how it behaves. `readSession()` in `lib/server/session.ts` returns the signed-in person's `Session` (`{ sid, me, view }`), a `Denied` object (signed in but not let onto the floor), or `null`. Everything downstream (`authorize()`, scoping, the stream) depends only on that.
 
-To wire SSO, replace the body of `readSession()` in `lib/server/session.ts` so it returns `{ sid, view: { role, who } }` for the signed-in user, or `null` when nobody is signed in. Everything downstream (`authorize()`, scoping, the stream) already depends only on that return value.
-
-- `role` is one of `admin | senior | mgr | tl | agent`.
-- `who` is the person's uid: their Genesys user ID on the live feed, or a made-up `sim:lead:<name>` / `csv:lead:<name>` for the simulator's and replay's leaders. A Team Lead sees their direct reports and a Manager everyone below them in the Genesys reporting lines. `resolveView()` snaps an unknown name onto the first person for that role, which is right for the dev selector and wrong for production: make it reject instead once SSO is in.
-- Then turn off `NEXT_PUBLIC_VIEW_AS`. `POST /api/session` already refuses when it is off, and the selector disappears because the stream stops sending the people directory.
-- There is no CSRF protection beyond SameSite=Lax and no rate limiting. Add both with real auth.
+- `lib/server/auth/` holds the CGSAuth client (`cgsauth.ts`), the sign-in flow (`login.ts`), sessions (`sessions.ts`), the rate limits (`limits.ts`) and the cookie rules (`cookie.ts`). Sessions live in `app_session`. Two migrations must run before the deploy: `1794190000000_sign_in` (that table, and `audit_event.actor_domain_id`) and `1794190000001_push_signed_in` (desktop-alert subscriptions now carry `domain_id` and `session_hash`; it deletes the saved ones, so each browser registers again).
+- `who` is the person's uid on the floor on screen. `resolveView()` still snaps an unknown name onto the first person for a role, which only an Admin's "View as" can reach now.
+- Still to do: CSRF protection beyond SameSite=Lax; a screen to edit the Admin and Senior lists; CGSPH egress to Atlas and the production CGSAuth address; regenerate `lib/db/schema.ts` and run the migrations up, down and up plus the PostgreSQL integration suite on a real database (none ran in development); an end-to-end browser sign-in with a real account.
 
 ### 3. Persistence
 
@@ -329,13 +334,13 @@ All state lives in one object per engine (`EngineState` in `lib/engine/escalatio
 
 ## API reference
 
-All routes are under `/api`. Errors are `{ "error": string }`. Every route answers **401** until the browser has passed the password wall, and also when there is no session; **403** when the role lacks the permission.
+All routes are under `/api`. Errors are `{ "error": string }`. Every route except those marked open answers **401** when there is no session (`/api/desktop/*` uses its own key instead); **403** when the role lacks the permission.
 
 | Route | Who | Request | Response |
 | --- | --- | --- | --- |
-| `GET /session` | anyone | | `{ view, viewAs }` |
-| `POST /session` | anyone, dev flag only | `{ role, who? }` | `{ view }`. 400 unknown role. |
-| `GET /session/states` | anyone, dev flag only | | `{ states }`: every agent's current state by name, for the "View as" person search. Not scoped. |
+| `GET /session` | signed in | | `{ view, viewAs }`. `viewAs` is true for an Admin while View as is on. |
+| `POST /session` | signed-in Admin, View as on | `{ role, who? }` | `{ view }`. 400 unknown role, 403 for anyone else. |
+| `GET /session/states` | signed-in Admin, View as on | | `{ states }`: every agent's current state by name, for the "View as" person search. Not scoped. |
 | `GET /stream` | anyone | | Server-sent events, see below |
 | `GET /rules` | roles with the Rules tab | | `{ rules, canEdit }` |
 | `PATCH /rules` | `rulesEdit` | `{ id, thr?, sev?, route?, on? }` | `{ rule }`. 404 unknown rule, 400 invalid value. |
@@ -349,13 +354,15 @@ All routes are under `/api`. Errors are `{ "error": string }`. Every route answe
 | `GET /import/template` | `replay` | | `RTM_floor_data_template.xlsx` |
 | `POST /import/validate` | `replay`, not on the live Genesys feed | multipart: `file` (.xlsx) | `{ summary, warnings }`, or 400 `{ error, errors[] }` |
 | `POST /feed` | `feed` | `{ source: "gencloud" \| "sim", org? }` | `{ feed, genesysOrg, realNames }`. Switches the floor for everyone; `org` (`commercial`, `gbd`, `specialty`) picks the Genesys org, default the one shown last. |
-| `POST /unlock` | anyone (the only route open before unlocking) | `{ password, next? }` | `{ ok, next }` and the unlock cookie. 401 wrong password, 429 after ten wrong guesses, 503 if `RTM_SITE_PASSWORD` is unset. |
+| `POST /login/check` | anyone (open) | `{ domainId }` | `{ ok: true, domainId, initials }` when the ID would get in. 404 not found (or not on this floor), 429 over the limit, 503 starting or CGSAuth unavailable. |
+| `POST /login` | anyone (open) | `{ domainId, password, next? }` | `{ ok, next }` and the `rtm_session` cookie. 401 wrong password, 403 temporary password, 404 not found, 423 locked, 429 over the limit, 503 starting or CGSAuth unavailable. The texts are in `lib/server/auth/login.ts`. |
+| `POST /logout` | anyone (open) | | `{ ok: true }` always, even with a stale cookie. |
 | `POST /admin/token` | holder of `RTM_ADMIN_SECRET` (no session needed) | `{ secret, token, org? }` | `{ ok, org, who, genesysOrg, queues, forbidden }`. `org` defaults to the org on screen. 401 wrong secret; 400 empty or rejected token, or a token that cannot find the watched queues or read their statistics (another user's saved view, a different org, missing permission); 502 Genesys unreachable. Saves the org's token and reconnects its Gencloud feed. |
 | `POST /replay` | `replay`, not on the live Genesys feed | multipart: `file` (.xlsx template, or .csv with `cols?`, `smap?` JSON strings) | `{ view, replay }`. 400 `{ error, errors[] }`, 413 over 10 MB. |
 | `DELETE /replay` | `replay` | | `{ ok: true }` |
-| `GET /push` | anyone | | `{ key }`, the public key to subscribe with, or `null` when push is not configured |
-| `POST /push` | anyone | `{ subscription }` (the browser's `PushSubscription`) | `{ ok: true }`. 400 if not a known push service, 503 if not configured. |
-| `DELETE /push` | anyone | `{ endpoint }` | `{ ok: true }` |
+| `GET /push` | signed in | | `{ key }`, the public key to subscribe with, or `null` when push is not configured |
+| `POST /push` | signed in | `{ subscription }` (the browser's `PushSubscription`) | `{ ok: true }`. 400 if not a known push service, 503 if not configured. |
+| `DELETE /push` | signed in | `{ endpoint }` | `{ ok: true }` |
 
 Instances outside the caller's span return 404, not 403, so their existence is not revealed.
 
@@ -363,7 +370,7 @@ Instances outside the caller's span return 404, not 403, so their existence is n
 
 `GET /api/stream` sends `data: <json>\n\n` frames. Types are `InitMsg` and `TickMsg` in `lib/types.ts`.
 
-- The first frame is `type: "init"`: the viewer, the teams in span, the whole scoped ledger, and (dev flag only) the people directory for the selector.
+- The first frame is `type: "init"`: the viewer, the teams in span, the whole scoped ledger, and (View as only) the people directory for the selector.
 - Then one `type: "tick"` per engine second, plus one immediately after any mutation. Each carries the clock, feed status, queue, rules, all agents in span, all incidents in span, **only the ledger rows that changed** (matched by `n`), and any toasts and nudges for this viewer.
 - A dropped connection reconnects by itself and gets a fresh `init`.
 - The client must reconnect after the role, person or replay state changes; `lib/client/api.ts` does this.
@@ -378,7 +385,7 @@ Whatever the console pops up for a person is also raised as a system notificatio
 - The alert carries the same wording as the in-page nudge or toast; a leader's alert adds the team on a second line. Windows draws the notification itself, so its layout and colours cannot follow the console's.
 - "Got it" and "Acknowledge" act without opening the console. A nudge has "Got it" (acknowledges) and "Send reason", which brings the console forward with that nudge's pop-up and the cursor in its reason box (Chrome on Windows does not let anyone type inside a notification). A leader's alert has "Acknowledge" and "Open console". Browsers allow two buttons, so "On a case, 2 min" is left out: closing the notification does the same.
 - Allowing desktop alerts never replaces the in-page ones. An agent's unacknowledged nudge is shown again when they open the console, and a toast's 8 seconds only count while the tab is on screen.
-- Needs HTTPS (localhost is exempt). Subscriptions are kept in memory and tied to the "View as" person until the database and SSO exist; see the `TODO`s in `lib/server/push.ts`.
+- Needs HTTPS (localhost is exempt). Subscriptions are saved in `push_subscription`, bound to the signed-in Domain ID and the session that registered them. They are deleted on sign-out and when a session ends or expires.
 - Replays never raise desktop alerts.
 
 ### Permissions
