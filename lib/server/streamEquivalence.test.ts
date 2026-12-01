@@ -18,7 +18,7 @@ interface Conn { view: View; sent: Sent; since: Since; data: ConsoleData }
 function shown(d: ConsoleData, view: View, snap: StreamMsg) {
   return {
     agents: [...d.agents].sort((a, b) => a.id - b.id),
-    ledger: d.ledger, incidents: d.incidents, org: d.org, members: d.members, leads: d.leads,
+    ledger: d.ledger, incidents: d.incidents, org: d.org, members: d.members, leads: d.leads, unsupervised: d.unsupervised, severalLobs: d.severalLobs,
     ...((PERMS[view.role].tabs.includes("console") || snap.queues) && { queues: d.queues }),
   };
 }

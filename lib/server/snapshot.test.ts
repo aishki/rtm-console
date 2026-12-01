@@ -107,6 +107,48 @@ describe("tickMsg queue data", () => {
   });
 });
 
+describe("tickMsg queues", () => {
+  /** A connection with its snapshot, and the engine's queues set to known numbers. */
+  function conn(view: View) {
+    const s = setup();
+    const counts = (n: number) => ({ waiting: n, oldest: 0, answered: n, abandoned: 0, offered: n }) as unknown as NonNullable<typeof s.engine.S.queues>[string];
+    s.engine.S.queues = { Alpha: counts(1), Bravo: counts(2), Charlie: counts(3) };
+    const sent = newSent();
+    const first = tickMsg(s.rt, view, null, { toasts: [], nudges: [] }, sent);
+    let since = s.now();
+    const next = () => { const m = tickMsg(s.rt, view, since, { toasts: [], nudges: [] }, sent); since = s.now(); return m; };
+    return { ...s, counts, first, next };
+  }
+
+  it("sends no queues to agents or Senior Leaders", () => {
+    const { rt } = setup();
+    for (const view of [{ role: "agent", who: "u-amara" }, { role: "senior", who: null }] as View[]) {
+      const m = tickMsg(rt, view, null, BATCH, newSent());
+      expect(m.queues).toBeUndefined();
+      expect(m.queuesChanged).toBeUndefined();
+    }
+  });
+
+  it("sends a leader all queues on a snapshot, then only those that changed", () => {
+    const { first, next, engine, counts } = conn({ role: "tl", who: "lead:Rina Velasco" });
+    expect(Object.keys(first.queues!)).toEqual(["Alpha", "Bravo", "Charlie"]);
+    const quiet = next();
+    expect(quiet.queues).toBeUndefined();
+    expect(quiet.queuesChanged).toBeUndefined();
+    engine.S.queues = { ...engine.S.queues, Bravo: counts(9) };
+    const m = next();
+    expect(m.queues).toBeUndefined();
+    expect(m.queuesChanged).toEqual({ Bravo: counts(9) });
+    expect(next().queuesChanged).toBeUndefined();
+  });
+
+  it("resends all queues after a roster reload", () => {
+    const { next, engine } = conn(ADMIN);
+    engine.ingest.onRoster({ org: ORG, agents: AGENTS, people: teamLines(ORG, AGENTS, "") });
+    expect(Object.keys(next().queues!)).toEqual(["Alpha", "Bravo", "Charlie"]);
+  });
+});
+
 describe("tickMsg deltas for one connection", () => {
   /** A connection that has had its snapshot, as the stream route keeps it. */
   function connected() {

@@ -17,14 +17,16 @@ export const sinceNow = (rt: Runtime): Since => ({ rev: rt.engine.S.rev, rosterR
 export interface Sent {
   /** Each agent's wire form as last sent, by id. */
   agents: Map<number, string>;
-  rules?: string; incidents?: string; org?: string; queues?: string;
+  rules?: string; incidents?: string; org?: string;
+  /** Each queue's counts as last sent, as JSON, by queue name. Only kept for roles with the Console tab. */
+  queueKeys?: Map<string, string>;
 }
 export const newSent = (): Sent => ({ agents: new Map() });
 
 interface Wire { view: AgentView; key: string }
 /** Each agent's wire form, worked out once per publish and shared by every subscriber. */
 const wireCache = new WeakMap<Batch, Map<Agent, Wire>>();
-const jsonCache = new WeakMap<Batch, { rules: string; queues: string }>();
+const jsonCache = new WeakMap<Batch, { rules: string; queueJson?: Map<string, string> }>();
 
 function wireOf(cache: Map<Agent, Wire>, a: Agent, t: number): Wire {
   let w = cache.get(a);
@@ -71,12 +73,13 @@ export function tickMsg(rt: Runtime, view: View, since: Since | null, batch: Bat
   // On the demo floor the presenter sees the cue agent's nudges, and only the cue agent's call-outs pop up as toasts.
   const presenter = isDemoPresenter(rt, PERMS[view.role]);
   const cued = (agentId: string | null | undefined) => presenter && !!agentId && isDemoPresenter(rt, PERMS[view.role], { agentId });
+  const reload = !since || since.rosterRev !== S.rosterRev;
   const ledger = scopeLedger(S, view, S.ledger);
   const agents = scopeAgents(S, view);
   let json = jsonCache.get(batch);
-  if (!json) jsonCache.set(batch, (json = { rules: JSON.stringify(S.rules), queues: JSON.stringify(S.queues ?? {}) }));
+  if (!json) jsonCache.set(batch, (json = { rules: JSON.stringify(S.rules) }));
   /** The value when this subscriber does not have it yet, else undefined. */
-  const ifChanged = <T,>(field: "rules" | "incidents" | "org" | "queues", value: T, text = JSON.stringify(value)): T | undefined => {
+  const ifChanged = <T,>(field: "rules" | "incidents" | "org", value: T, text = JSON.stringify(value)): T | undefined => {
     if (sent && since && sent[field] === text) return undefined;
     if (sent) sent[field] = text;
     return value;
@@ -84,20 +87,39 @@ export function tickMsg(rt: Runtime, view: View, since: Since | null, batch: Bat
   let members: Record<string, number[]> | undefined;
   let leads: TickMsg["leads"];
   let noSupervisor: number | undefined, manyLobs: number | undefined;
-  if (!since || since.rosterRev !== S.rosterRev) {
+  if (reload) {
     const mine = new Set(agents.map(a => a.id));
     members = Object.fromEntries(Object.entries(S.members ?? {}).map(([q, ids]) => [q, ids.filter(id => mine.has(id))]));
     if (PERMS[view.role].mapping) { noSupervisor = unsupervised(S).length; manyLobs = S.severalLobs.length; }
     leads = Object.fromEntries(agents.map(a => { const l = leadersOf(S.people, a.uid); return [a.uid, { tl: l.tl?.name ?? null, mgr: l.mgr?.name ?? null }]; }));
   }
+  // Queue numbers are for the Console tab: other roles never read them. Leaders get them all on a snapshot or a roster reload, then only the queues that changed.
+  let queues: TickMsg["queues"], queuesChanged: TickMsg["queuesChanged"];
+  if (PERMS[view.role].tabs.includes("console")) {
+    if (!sent) queues = S.queues ?? {};
+    else {
+      const queueJson = (json.queueJson ??= new Map(Object.entries(S.queues ?? {}).map(([q, c]) => [q, JSON.stringify(c)])));
+      if (reload || !sent.queueKeys) {
+        sent.queueKeys = new Map(queueJson);
+        queues = S.queues ?? {};
+      } else {
+        const keys = sent.queueKeys;
+        for (const [q, text] of queueJson) {
+          if (keys.get(q) === text) continue;
+          keys.set(q, text);
+          (queuesChanged ??= {})[q] = S.queues![q];
+        }
+      }
+    }
+  }
   return {
     type: "tick", t: S.t, agentT: S.agentT, mode: S.mode, staleFor: S.staleFor, agentsLoading: S.agentsLoading, replay: S.replay, queue: S.queue,
     rules: ifChanged("rules", S.rules, json.rules),
     org: ifChanged("org", scopeTeams(S, view)),
-    ...agentDelta(agents, S.agentT, batch, sent, !since || since.rosterRev !== S.rosterRev),
+    ...agentDelta(agents, S.agentT, batch, sent, reload),
     incidents: ifChanged("incidents", scopeIncidents(S, view, S.incidents)),
     ledger: since === null ? ledger : ledger.filter(r => r.rev > since.rev),
-    queues: ifChanged("queues", S.queues ?? {}, json.queues), members, leads, unsupervised: noSupervisor, severalLobs: manyLobs, viewerName: viewerName(view, S),
+    queues, queuesChanged, members, leads, unsupervised: noSupervisor, severalLobs: manyLobs, viewerName: viewerName(view, S),
     queueMap: !since || since.mapRev !== queueMapRev() ? loadQueueMap() : undefined,
     // Call-out toasts go to the leaders whose span they are in; feed notices go to everyone.
     // A replay only announces its own progress.

@@ -61,7 +61,7 @@ export function mergeMsg(prev: ConsoleData, msg: StreamMsg): ConsoleData {
   return {
     t: msg.t, mode: msg.mode, staleFor: msg.staleFor, agentT: msg.agentT, agentsLoading: msg.agentsLoading ?? false, replay: msg.replay, queue: msg.queue,
     // Left out of a tick means unchanged.
-    rules: msg.rules ?? prev.rules, incidents: msg.incidents ?? prev.incidents, org: msg.org ?? prev.org, queues: msg.queues ?? prev.queues,
+    rules: msg.rules ?? prev.rules, incidents: msg.incidents ?? prev.incidents, org: msg.org ?? prev.org, queues: msg.queues ?? (msg.queuesChanged ? { ...prev.queues, ...msg.queuesChanged } : prev.queues),
     agents: msg.agents ?? mergeAgents(prev.agents, msg.agentsChanged),
     members: msg.members ?? (init ? {} : prev.members), leads: msg.leads ?? (init ? {} : prev.leads),
     unsupervised: msg.unsupervised ?? (init || msg.leads ? 0 : prev.unsupervised), severalLobs: msg.severalLobs ?? (init || msg.leads ? 0 : prev.severalLobs),
