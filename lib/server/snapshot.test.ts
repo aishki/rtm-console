@@ -308,5 +308,22 @@ describe("a reset counts as a roster change", () => {
     const msg = tickMsg(rt, view, since, second(), sent);
     expect(msg.queues).toEqual(rt.engine.S.queues);
     expect(msg.org).toEqual([]);
+    expect(msg.agents).toBeDefined();
+    expect(msg.members).toEqual({});
+  });
+});
+
+describe("an agent view without a person", () => {
+  it("gets the same ledger from a tick as from a snapshot's scope", async () => {
+    const { simFloor } = await import("./streamHarness");
+    const { sinceNow } = await import("./snapshot");
+    const { scopeLedger } = await import("@/lib/engine/scope");
+    const { rt, second } = simFloor({ agents: 32, seconds: 600, seed: 1 });
+    const view: View = { role: "agent", who: null };
+    const since = { ...sinceNow(rt), rev: 0 };
+    const msg = tickMsg(rt, view, since, second(), newSent());
+    const S = rt.engine.S;
+    expect(msg.ledger).toEqual(scopeLedger(S, view, S.ledger.filter(r => r.rev > 0)));
+    expect(msg.ledger.length).toBeGreaterThan(0);
   });
 });

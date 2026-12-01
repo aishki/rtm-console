@@ -79,7 +79,8 @@ export function tickMsg(rt: Runtime, view: View, since: Since | null, batch: Bat
   const reload = !since || since.rosterRev !== S.rosterRev;
   const isAgent = view.role === "agent";
   // An agent reads its own row and entries by index; leaders scope the floor.
-  const agents = isAgent ? ((a) => (a ? [a] : []))(view.who ? agentByUid(S, batch).get(view.who) : undefined) : scopeAgents(S, view);
+  const me = isAgent && view.who ? agentByUid(S, batch).get(view.who) : undefined;
+  const agents = isAgent ? (me ? [me] : []) : scopeAgents(S, view);
   let json = jsonCache.get(batch);
   if (!json) jsonCache.set(batch, (json = { rules: JSON.stringify(S.rules) }));
   /** The value when this subscriber does not have it yet, else undefined. */
@@ -122,10 +123,10 @@ export function tickMsg(rt: Runtime, view: View, since: Since | null, batch: Bat
   const org = sent && since && !reload && sent.org !== undefined ? undefined : ifChanged("org", scopeTeams(S, view));
   let incidents: TickMsg["incidents"];
   const print = incidentsPrint(S, batch);
-  if (!sent || !since || reload || sent.incidentsPrint !== print) incidents = ifChanged("incidents", isAgent ? (view.who ? incidentsByAgent(S, batch).get(view.who) ?? [] : []) : scopeIncidents(S, view, S.incidents));
+  if (!sent || !since || reload || sent.incidentsPrint !== print) incidents = ifChanged("incidents", isAgent && view.who ? incidentsByAgent(S, batch).get(view.who) ?? [] : scopeIncidents(S, view, S.incidents));
   if (sent) sent.incidentsPrint = print;
   // Only what changed since the subscriber's revision is scoped; a snapshot gets the whole ledger.
-  const ledger = isAgent && since ? (view.who ? ledgerByAgent(S, batch, since.rev).get(view.who) ?? [] : []) : scopeLedger(S, view, since ? changedSince(S, batch, since.rev) : S.ledger);
+  const ledger = isAgent && since && view.who ? ledgerByAgent(S, batch, since.rev).get(view.who) ?? [] : scopeLedger(S, view, since ? changedSince(S, batch, since.rev) : S.ledger);
   return {
     type: "tick", t: S.t, agentT: S.agentT, mode: S.mode, staleFor: S.staleFor, agentsLoading: S.agentsLoading, replay: S.replay, queue: S.queue,
     rules: ifChanged("rules", S.rules, json.rules),
