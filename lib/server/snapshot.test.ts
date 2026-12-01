@@ -31,8 +31,8 @@ const AGENTS = [
 ];
 const BATCH = { toasts: [], nudges: [] };
 const ADMIN: View = { role: "admin", who: null };
-const ME = { domainId: "AG12345", name: "Ada Admin", role: "admin" as const, who: null };
-const AGENT_ME = { domainId: "AG23456", name: "Amara Reyes", role: "agent" as const, who: "u-amara" };
+const ME = { domainId: "AG12345", name: "Ada Admin", role: "admin" as const, who: null, org: "commercial" as const };
+const AGENT_ME = { domainId: "AG23456", name: "Amara Reyes", role: "agent" as const, who: "u-amara", org: "commercial" as const };
 
 describe("canViewAs", () => {
   it("is for Admins, and only while View as is on", () => {

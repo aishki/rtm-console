@@ -157,6 +157,7 @@ export async function signIn(
       checkedAt: now,
       expiresAt: new Date(t + SESSION_MAX_AGE * 1000),
       pwdChangedAt: r.passwordChangedAt,
+      floor: null,
       ...who,
     };
     await deps.store.createSession(session);

@@ -120,7 +120,7 @@ describe("signIn", () => {
     expect(r.session).toEqual({
       hash: hashSession(r.cookie), domainId: ID, name: "ann lee",
       createdAt: now, checkedAt: now, expiresAt: new Date(now.getTime() + 12 * 3600_000),
-      pwdChangedAt: changedAt, ip: "10.0.0.1", userAgent: "vitest",
+      pwdChangedAt: changedAt, ip: "10.0.0.1", userAgent: "vitest", floor: null,
     });
     expect(d.created).toEqual([r.session]);
   });

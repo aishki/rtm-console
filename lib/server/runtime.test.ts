@@ -194,3 +194,18 @@ describe("runtimeForFloor", () => {
     expect(runtimeForFloor("sid-a", "gbd")).toBe(gbd);
   });
 });
+
+describe("a replay wins over the chosen floor", () => {
+  it("whichever org or private floor the session switches to, until the replay is exited", () => {
+    const gbd = startOrg("gbd");
+    const specialty = startOrg("specialty");
+    privateFloor("sid-a", "sim");
+    const replay = startReplay("sid-a", replayEvents);
+    for (const floor of ["gbd", "specialty", "commercial", "sim", "demo"] as const) expect(runtimeForFloor("sid-a", floor)).toBe(replay);
+    // Another session is not affected.
+    expect(runtimeForFloor("sid-b", "specialty")).toBe(specialty);
+    exitReplay("sid-a");
+    expect(runtimeForFloor("sid-a", "specialty")).toBe(specialty);
+    expect(runtimeForFloor("sid-a", "gbd")).toBe(gbd);
+  });
+});

@@ -104,6 +104,14 @@ describe("identifyAcross", () => {
     ) as OrgRole[];
     expect(defaultOrg(r)).toBe("specialty");
   });
+  it("a Team Lead on a later org beats an agent on an earlier one", () => {
+    const r = identifyAcross(
+      [{ org: "commercial", floor: agentFloor() }, { org: "gbd", floor: tlFloor() }],
+      "AG20002",
+      none,
+    ) as OrgRole[];
+    expect(defaultOrg(r)).toBe("gbd");
+  });
   it("a listed admin is on all three orgs, connected or not", () => {
     const r = identifyAcross([], "AG99999", { admins: new Set(["AG99999"]), seniors: new Set(["AG99999"]) });
     expect(r).toEqual([

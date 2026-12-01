@@ -579,7 +579,7 @@ describe.skipIf(!url)("PostgreSQL: migrations and the store", () => {
   it("keeps sessions: reads one until it expires, notes a check, signs out and purges", async () => {
     const store = postgresStore(db, { log: () => {} });
     const t0 = new Date("2026-12-02T12:00:00Z");
-    const row = (hash: string, expiresAt: Date) => ({ hash, domainId: "AG12345", name: "Test Agent", createdAt: t0, expiresAt, checkedAt: t0, pwdChangedAt: new Date("2026-11-01T00:00:00Z"), ip: "10.0.0.1", userAgent: "vitest" });
+    const row = (hash: string, expiresAt: Date) => ({ hash, domainId: "AG12345", name: "Test Agent", createdAt: t0, expiresAt, checkedAt: t0, pwdChangedAt: new Date("2026-11-01T00:00:00Z"), ip: "10.0.0.1", userAgent: "vitest", floor: null });
     const later = new Date(t0.getTime() + 12 * 3600_000);
     await store.createSession(row("h-live", later));
     expect(await store.readSessionRow("h-live", t0)).toEqual(row("h-live", later));
@@ -588,6 +588,10 @@ describe.skipIf(!url)("PostgreSQL: migrations and the store", () => {
     const at = new Date(t0.getTime() + 300_000);
     await store.sessionChecked("h-live", at);
     expect((await store.readSessionRow("h-live", t0))?.checkedAt).toEqual(at);
+    await store.setSessionFloor("h-live", "specialty");
+    expect((await store.readSessionRow("h-live", t0))?.floor).toBe("specialty");
+    await store.setSessionFloor("h-live", null);
+    expect((await store.readSessionRow("h-live", t0))?.floor).toBeNull();
     const sub = (n: string, sessionHash: string | null) => ({ sub: { endpoint: `https://fcm.googleapis.com/fcm/send/${n}`, keys: { p256dh: "k", auth: "a" } }, domainId: "AG12345", sessionHash });
     store.subscriptionSaved(sub("live", "h-live"));
     store.subscriptionSaved(sub("other", "h-other"));

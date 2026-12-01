@@ -57,6 +57,10 @@ export function memoryStore(opts: { dir?: string | null } = {}): Store {
       const s = sessions.get(hash);
       if (s) s.checkedAt = at;
     },
+    async setSessionFloor(hash, floor) {
+      const s = sessions.get(hash);
+      if (s) s.floor = floor;
+    },
     async deleteSession(hash) {
       sessions.delete(hash);
       return dropSubscriptions(h => h === hash);

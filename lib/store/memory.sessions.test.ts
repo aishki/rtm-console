@@ -4,7 +4,7 @@ import type { SessionRow } from "./store";
 
 const t0 = new Date("2026-12-02T12:00:00Z");
 const later = new Date(t0.getTime() + 12 * 3600_000);
-const row = (hash: string, expiresAt: Date): SessionRow => ({ hash, domainId: "AG12345", name: "Test Agent", createdAt: t0, expiresAt, checkedAt: t0, pwdChangedAt: new Date("2026-11-01T00:00:00Z"), ip: "10.0.0.1", userAgent: "vitest" });
+const row = (hash: string, expiresAt: Date): SessionRow => ({ hash, domainId: "AG12345", name: "Test Agent", createdAt: t0, expiresAt, checkedAt: t0, pwdChangedAt: new Date("2026-11-01T00:00:00Z"), ip: "10.0.0.1", userAgent: "vitest", floor: null });
 
 describe("memory store sessions", () => {
   it("reads a created session until it expires", async () => {
@@ -64,5 +64,18 @@ describe("memory store sessions", () => {
     expect(await s.purgeSessions(t0)).toEqual([]);
     expect(await s.readSessionRow("old", new Date(t0.getTime() - 2000))).toBeNull();
     expect(await s.readSessionRow("new", t0)).not.toBeNull();
+  });
+
+  it("keeps a session's floor choice, and clears it", async () => {
+    const s = memoryStore({ dir: null });
+    await s.createSession(row("a", later));
+    await s.setSessionFloor("a", "gbd");
+    expect((await s.readSessionRow("a", t0))?.floor).toBe("gbd");
+    await s.setSessionFloor("a", "sim");
+    expect((await s.readSessionRow("a", t0))?.floor).toBe("sim");
+    await s.setSessionFloor("a", null);
+    expect((await s.readSessionRow("a", t0))?.floor).toBeNull();
+    await s.setSessionFloor("missing", "gbd");
+    expect(await s.readSessionRow("missing", t0)).toBeNull();
   });
 });

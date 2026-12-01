@@ -10,6 +10,7 @@ import type { Actor, Incident, Instance, InvAction, Place, Rule, RuleId, RuleOve
 import type { AckVia } from "@/lib/engine/record";
 import { floorDate, floorMidnight } from "@/lib/floorTime";
 import { loadActiveOrg } from "@/lib/server/tokenStore";
+import { isFloorChoice } from "@/lib/server/floor";
 import { readQueueMapFile } from "./files";
 import { clearEvents, readDayCalls, writeEvents } from "./events";
 import { actor, hashOf, personOrNull, readCounters, readFloors, shiftFor, writeAcked, writeComment, writeFired, writeFloorFired, writeIncidentMove, writeNotifications } from "./floor";
@@ -475,15 +476,18 @@ export function postgresStore(db: Kysely<DB>, opts: { foldMs?: number; log?: (ms
     async createSession(s) {
       await db.insertInto("app_session").values({
         session_hash: s.hash, domain_id: s.domainId, name: s.name, created_at: s.createdAt, expires_at: s.expiresAt,
-        checked_at: s.checkedAt, pwd_changed_at: s.pwdChangedAt, ip: s.ip, user_agent: s.userAgent,
+        checked_at: s.checkedAt, pwd_changed_at: s.pwdChangedAt, ip: s.ip, user_agent: s.userAgent, floor: s.floor,
       }).execute();
     },
     async readSessionRow(hash, now) {
       const r = await db.selectFrom("app_session").selectAll().where("session_hash", "=", hash).where("expires_at", ">", now).executeTakeFirst();
-      return r ? { hash: r.session_hash, domainId: r.domain_id, name: r.name, createdAt: r.created_at, expiresAt: r.expires_at, checkedAt: r.checked_at, pwdChangedAt: r.pwd_changed_at, ip: r.ip, userAgent: r.user_agent } : null;
+      return r ? { hash: r.session_hash, domainId: r.domain_id, name: r.name, createdAt: r.created_at, expiresAt: r.expires_at, checkedAt: r.checked_at, pwdChangedAt: r.pwd_changed_at, ip: r.ip, userAgent: r.user_agent, floor: isFloorChoice(r.floor) ? r.floor : null } : null;
     },
     async sessionChecked(hash, at) {
       await db.updateTable("app_session").set({ checked_at: at }).where("session_hash", "=", hash).execute();
+    },
+    async setSessionFloor(hash, floor) {
+      await db.updateTable("app_session").set({ floor }).where("session_hash", "=", hash).execute();
     },
     async deleteSession(hash) {
       await flush(); // a subscription still waiting to be written would otherwise outlive its session

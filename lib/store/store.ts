@@ -3,6 +3,7 @@ import type { OrgId } from "@/lib/orgs";
 import type { Actor, FloorSource, Incident, Instance, InvAction, OrgPerson, Place, Role, Rule, RuleId, RuleOverride, Team } from "@/lib/types";
 import type { IncidentSeq } from "@/lib/engine/escalation";
 import type { AckVia, SavedFloor } from "@/lib/engine/record";
+import type { FloorChoice as SessionFloor } from "@/lib/server/floor";
 
 // Where the console keeps what must outlive a restart. The engine stays in charge, in memory; it
 // hands each record to the store, which keeps it without making the engine wait.
@@ -89,12 +90,16 @@ export interface SourceEvent {
 /** What the floor shows: a Genesys org's feed, or the simulator. */
 export interface FloorChoice { source: FloorSource; org: OrgId }
 
-/** A signed-in browser. `hash` is the SHA-256 of its cookie; `pwdChangedAt` the CGSAuth password stamp seen at sign-in. */
+/**
+ * A signed-in browser. `hash` is the SHA-256 of its cookie; `pwdChangedAt` the CGSAuth password stamp seen at sign-in;
+ * `floor` the floor it chose (null: follow the person's default org).
+ */
 export interface SessionRow {
   hash: string; domainId: string; name: string;
   createdAt: Date; expiresAt: Date; checkedAt: Date;
   pwdChangedAt: Date | null;
   ip: string; userAgent: string;
+  floor: SessionFloor | null;
 }
 
 // Every audited change takes `by`: who made it (a uid; null for an Admin or Senior Leader, who
@@ -156,6 +161,8 @@ export interface Store {
   readSessionRow(hash: string, now: Date): Promise<SessionRow | null>;
   /** CGSAuth was asked about this session at `at`. */
   sessionChecked(hash: string, at: Date): Promise<void>;
+  /** The session chose a floor (null: follow the person's default org again). */
+  setSessionFloor(hash: string, floor: SessionFloor | null): Promise<void>;
   /** Sign out: delete the session. Returns the endpoints of the push subscriptions removed with it. */
   deleteSession(hash: string): Promise<string[]>;
   /**
