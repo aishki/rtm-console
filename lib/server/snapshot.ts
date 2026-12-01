@@ -5,6 +5,7 @@ import { queueMapRev, loadQueueMap } from "./queueMapStore";
 import { SimFeed } from "@/lib/feed/SimFeed";
 import type { Batch, Runtime } from "./runtime";
 import { type Me, canViewAs } from "./session";
+import { changedSince, incidentsPrint } from "./tickShared";
 import { canCue, cueAgentName, isDemoPresenter } from "./demo";
 
 /** What a subscriber already has: the ledger revision, the roster it got members from, and the mapping revision. */
@@ -18,6 +19,8 @@ export interface Sent {
   /** Each agent's wire form as last sent, by id. */
   agents: Map<number, string>;
   rules?: string; incidents?: string; org?: string;
+  /** The whole (unscoped) incident list as last seen: while it holds, this connection's incidents cannot have changed. */
+  incidentsPrint?: string;
   /** Each queue's counts as last sent, as JSON, by queue name. Only kept for roles with the Console tab. */
   queueKeys?: Map<string, string>;
 }
@@ -74,7 +77,6 @@ export function tickMsg(rt: Runtime, view: View, since: Since | null, batch: Bat
   const presenter = isDemoPresenter(rt, PERMS[view.role]);
   const cued = (agentId: string | null | undefined) => presenter && !!agentId && isDemoPresenter(rt, PERMS[view.role], { agentId });
   const reload = !since || since.rosterRev !== S.rosterRev;
-  const ledger = scopeLedger(S, view, S.ledger);
   const agents = scopeAgents(S, view);
   let json = jsonCache.get(batch);
   if (!json) jsonCache.set(batch, (json = { rules: JSON.stringify(S.rules) }));
@@ -114,13 +116,21 @@ export function tickMsg(rt: Runtime, view: View, since: Since | null, batch: Bat
       }
     }
   }
+  // Teams change only with the roster. Incidents are scoped again only when the whole list changed or the roster did (a span can move).
+  const org = sent && since && !reload && sent.org !== undefined ? undefined : ifChanged("org", scopeTeams(S, view));
+  let incidents: TickMsg["incidents"];
+  const print = incidentsPrint(S, batch);
+  if (!sent || !since || reload || sent.incidentsPrint !== print) incidents = ifChanged("incidents", scopeIncidents(S, view, S.incidents));
+  if (sent) sent.incidentsPrint = print;
+  // Only what changed since the subscriber's revision is scoped; a snapshot gets the whole ledger.
+  const ledger = scopeLedger(S, view, since ? changedSince(S, batch, since.rev) : S.ledger);
   return {
     type: "tick", t: S.t, agentT: S.agentT, mode: S.mode, staleFor: S.staleFor, agentsLoading: S.agentsLoading, replay: S.replay, queue: S.queue,
     rules: ifChanged("rules", S.rules, json.rules),
-    org: ifChanged("org", scopeTeams(S, view)),
+    org,
     ...agentDelta(agents, S.agentT, batch, sent, reload),
-    incidents: ifChanged("incidents", scopeIncidents(S, view, S.incidents)),
-    ledger: since === null ? ledger : ledger.filter(r => r.rev > since.rev),
+    incidents,
+    ledger,
     queues, queuesChanged, members, leads, unsupervised: noSupervisor, severalLobs: manyLobs, viewerName: viewerName(view, S),
     queueMap: !since || since.mapRev !== queueMapRev() ? loadQueueMap() : undefined,
     // Call-out toasts go to the leaders whose span they are in; feed notices go to everyone.

@@ -11,6 +11,7 @@ import { memoryStore } from "@/lib/store/memory";
 import { type Since, initIdentity, initMsg, newSent, tickMsg } from "./snapshot";
 import { emptyData, mergeMsg } from "@/lib/client/merge";
 import { canViewAs } from "./session";
+import { peopleFor } from "@/lib/engine/scope";
 
 const ORG: Team[] = [
   { team: "Team Alpha", tl: "Rina Velasco", mgr: "Ava Santiago", lob: "PAP Intake" },
@@ -246,5 +247,49 @@ describe("tickMsg on the demo floor", () => {
     expect(tickMsg(demoRt(rt), { role: "tl", who: null }, null, batch).nudges).toEqual([]);
     expect(tickMsg({ ...rt, feed: { kind: "sim" } } as unknown as Runtime, ADMIN, null, batch).nudges).toEqual([]);
     expect(tickMsg({ ...rt, feed: { kind: "sim" } } as unknown as Runtime, ADMIN, null, batch).toasts.map(t => t.n)).toEqual([2]);
+  });
+});
+
+describe("tickMsg ledger and incidents across ticks", () => {
+  function floor() {
+    const s = setup();
+    const rt = { ...s.rt, feed: { kind: "sim" }, pendingNudge: () => null } as unknown as Runtime;
+    const { engine } = s;
+    const tl = peopleFor(engine.S, "tl").find(p => p.name === "Rina Velasco")!;
+    const views: View[] = [{ role: "tl", who: tl.key }, { role: "agent", who: "u-amara" }, { role: "agent", who: "u-bea" }];
+    const conns = views.map(view => ({ view, sent: newSent(), since: null as Since | null }));
+    for (const c of conns) { initMsg(rt, c.view, ME, c.sent); c.since = s.now(); }
+    /** One engine second, then each connection's message for it. */
+    const step = () => { engine.ingest.onHeartbeat(); engine.tick(); const batch = { toasts: [], nudges: [] }; const out = conns.map(c => tickMsg(rt, c.view, c.since, batch, c.sent)); conns.forEach(c => (c.since = s.now())); return out; };
+    return { ...s, step };
+  }
+
+  it("an old call-out acked now reaches its viewers", () => {
+    const { engine, step } = floor();
+    engine.ingest.onAgentState({ uid: "u-amara", state: "acw" });
+    for (let i = 0; i < 125; i++) step();
+    const old = engine.S.ledger.find(r => r.agentId === "u-amara" && r.status === "open");
+    expect(old).toBeDefined();
+    for (let i = 0; i < 100; i++) step();
+    engine.ack(old!.n);
+    const [tl, amara, bea] = step();
+    expect(tl.ledger!.find(r => r.n === old!.n)).toMatchObject({ status: "acked" });
+    expect(amara.ledger!.find(r => r.n === old!.n)).toMatchObject({ status: "acked" });
+    expect(bea.ledger!.some(r => r.n === old!.n)).toBe(false);
+  });
+
+  it("an incident moving to Investigating is sent", () => {
+    const { engine, step } = floor();
+    engine.ingest.onAgentState({ uid: "u-amara", state: "acw" });
+    for (let k = 0; k < 3; k++) { for (let i = 0; i < 125; i++) step(); engine.ingest.onAgentState({ uid: "u-amara", state: "avail" }); step(); engine.ingest.onAgentState({ uid: "u-amara", state: "acw" }); }
+    expect(engine.S.incidents).toHaveLength(1);
+    expect(step().every(m => m.incidents === undefined)).toBe(true);
+    const count = engine.S.incidents.length;
+    engine.invAction(engine.S.incidents[0].inc, "start", undefined, { role: "admin", who: null });
+    expect(engine.S.incidents).toHaveLength(count);
+    const [tl, amara, bea] = step();
+    expect(tl.incidents![0].status).toBe("Investigating");
+    expect(amara.incidents![0].status).toBe("Investigating");
+    expect(bea.incidents).toBeUndefined();
   });
 });
