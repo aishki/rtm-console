@@ -4,7 +4,7 @@ import { ROLE_LABEL } from "@/lib/engine/rules";
 import { env, idList } from "@/lib/env";
 import { cgsAuth } from "./auth/cgsauth";
 import { type Denied, type Me, SESSION_COOKIE, hashSession, looksLikeSession, resolveSession } from "./auth/sessions";
-import { liveRuntime, onScreenFloor } from "./runtime";
+import { identityFloor } from "./runtime";
 import { store } from "./store";
 
 export type { Denied, Me };
@@ -12,8 +12,11 @@ export type { Denied, Me };
 /** The "View as" selector, for signed-in Admins only. */
 export const VIEW_AS = env().NEXT_PUBLIC_VIEW_AS === "1";
 
-const VIEW_COOKIE = "rtm_view";
+export const VIEW_COOKIE = "rtm_view";
 const COOKIE = { path: "/", sameSite: "lax", httpOnly: true } as const;
+
+/** Who signs in as Admin or Senior Manager whatever the floor says (RTM_ADMIN_IDS, RTM_SENIOR_IDS). */
+export const accessLists = () => ({ admins: idList(env().RTM_ADMIN_IDS), seniors: idList(env().RTM_SENIOR_IDS) });
 
 export const isRole = (x: unknown): x is Role => typeof x === "string" && x in ROLE_LABEL;
 
@@ -37,20 +40,23 @@ export async function readSession(): Promise<Session | Denied | null> {
   const sid = hashSession(value);
   const now = new Date();
   const db = store();
+  // Cookies can only be changed in a route handler or server function; elsewhere the stale cookie just stays.
+  const forget = () => { try { jar.delete(SESSION_COOKIE); } catch { /* not allowed here */ } };
   const row = await db.readSessionRow(sid, now);
-  if (!row) return null;
+  if (!row) {
+    forget();
+    return null;
+  }
   const r = await resolveSession(row, {
     cgs: cgsAuth(),
     sessions: db,
-    // Nothing starts the floor at boot: the first request does, as it did before sign-in (else "starting" never ends).
-    floor: onScreenFloor() ?? liveRuntime().engine.S,
-    lists: { admins: idList(env().RTM_ADMIN_IDS), seniors: idList(env().RTM_SENIOR_IDS) },
+    floor: identityFloor(),
+    lists: accessLists(),
     viewAs: VIEW_AS,
     viewCookie: parseView(jar.get(VIEW_COOKIE)?.value),
   }, now);
   if (!r) {
-    // Cookies can only be changed in a route handler or server function; elsewhere the stale cookie just stays.
-    try { jar.delete(SESSION_COOKIE); } catch { /* not allowed here */ }
+    forget();
     return null;
   }
   return "denied" in r ? r : { sid, ...r };

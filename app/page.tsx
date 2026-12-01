@@ -1,13 +1,13 @@
-import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
-import { LockScreen } from "@/components/chrome/LockScreen";
-import { GATE_COOKIE, isUnlocked, safeNext } from "@/lib/server/gate";
+import { safeNext } from "@/lib/server/next";
+import { readSession } from "@/lib/server/session";
 
-// The password wall. Unlocked browsers go on to the page they asked for (the console by
-// default; the console shell sends roles that cannot open it on to their first allowed tab).
+// The sign-in screen. Signed-in people go on to the page they asked for (the console by default;
+// the console shell sends roles that cannot open it on to their first allowed tab).
+// Placeholder until the sign-in screen lands (Task 11).
 export default async function Home({ searchParams }: { searchParams: Promise<{ next?: string | string[] }> }) {
   const { next } = await searchParams;
-  const target = safeNext(Array.isArray(next) ? next[0] : next);
-  if (isUnlocked((await cookies()).get(GATE_COOKIE)?.value)) redirect(target);
-  return <LockScreen next={target} />;
+  const session = await readSession();
+  if (session && !("denied" in session)) redirect(safeNext(Array.isArray(next) ? next[0] : next));
+  return <main style={{ padding: 32 }}>Sign-in screen coming in Task 11</main>;
 }

@@ -310,6 +310,12 @@ export function liveRuntime(): Runtime {
   return rt;
 }
 
+/**
+ * The floor sign-in and every request work roles out from: the one on screen. Nothing starts the floor at boot, so
+ * the first caller does, as before sign-in (else "starting" would never end).
+ */
+export const identityFloor = (): Floor => onScreenFloor() ?? liveRuntime().engine.S;
+
 /** Which data source the floor is on. */
 export const floorSource = (): FloorSource => registry.source;
 

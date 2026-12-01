@@ -58,10 +58,14 @@ describe("recheck", () => {
   it("keeps when CGSAuth is not configured", async () => {
     expect(await recheck(null, row(), due)).toBe("keep");
   });
-  it("keeps when CGSAuth throws (fail open)", async () => {
+  it("keeps when CGSAuth throws (fail open), with one warning that names no one", async () => {
     const cgs = cgsWith();
     cgs.down = true;
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     expect(await recheck(cgs, row(), due)).toBe("keep");
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(String(warn.mock.calls[0][0])).not.toContain(ID);
+    warn.mockRestore();
   });
   it("keeps when the associate is active and the password stamp is unchanged", async () => {
     expect(await recheck(cgsWith(new Date(changedAt.getTime())), row(), due)).toBe("keep");
@@ -115,7 +119,9 @@ describe("resolveSession", () => {
     const cgs = cgsWith();
     cgs.down = true;
     const d = deps({ cgs });
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     expect(await resolveSession(row(), d, due)).not.toBeNull();
+    warn.mockRestore();
     expect(d.sessions.sessionChecked).toHaveBeenCalledWith("h1", due);
   });
   it("ends the session: deletes it and answers null", async () => {

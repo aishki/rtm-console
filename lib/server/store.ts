@@ -12,7 +12,7 @@ import type { SavedFloor } from "@/lib/engine/record";
 // The process's store, opened once at start-up (instrumentation.ts), before any request.
 // Kept on globalThis so route handlers and the runtime share it, as they share the registry.
 
-const g = globalThis as typeof globalThis & { __rtmStore?: Store; __rtmBoot?: BootData };
+const g = globalThis as typeof globalThis & { __rtmStore?: Store; __rtmBoot?: BootData; __rtmPurge?: ReturnType<typeof setInterval> };
 
 export function openStore(e: Env): Store {
   return e.PERSISTENCE_MODE === "postgres" ? postgresStore(createDb(e)) : memoryStore();
@@ -26,6 +26,23 @@ export async function boot(): Promise<void> {
   const s = (g.__rtmStore ??= openStore(env()));
   const rules = await s.loadRules();
   g.__rtmBoot = { rules, ...(await s.loadBoot()) };
+  scheduleSessionPurge(s);
+}
+
+const PURGE_MS = 60 * 60_000;
+
+/** Delete ended sessions now and every hour after. Once per process; a failure is logged and tried again next hour. */
+function scheduleSessionPurge(s: Store): void {
+  if (g.__rtmPurge) return;
+  const purge = () => {
+    // TODO(push): drop the returned push endpoints from the in-memory map too (forgetSubscriptions).
+    s.purgeSessions(new Date()).catch((e: unknown) => {
+      console.error(`Session purge failed: ${e instanceof Error ? e.message : "unknown error"}`);
+    });
+  };
+  purge();
+  g.__rtmPurge = setInterval(purge, PURGE_MS);
+  g.__rtmPurge.unref();
 }
 
 /** The store opened at start-up. Outside a server (unit tests) it is the memory store, where that is allowed. */

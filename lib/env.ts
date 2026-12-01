@@ -65,7 +65,6 @@ const fields = {
   /** Where the sign-in page sends people who need help: an https:// page or a mailto: link. */
   NEXT_PUBLIC_SUPPORT_URL: supportUrl().optional(),
 
-  RTM_SITE_PASSWORD: secret(8).optional(),
   RTM_ADMIN_SECRET: secret(16).optional(),
   /** The CGSAuth database, read to check Domain ID and password at sign-in. Unset = sign-in is unavailable. */
   MONGODB_URI_CGSAUTH: mongoUrl().optional(),

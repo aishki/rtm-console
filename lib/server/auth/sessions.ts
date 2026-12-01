@@ -38,7 +38,8 @@ export async function recheck(cgs: CgsAuth | null, row: SessionRow, now: Date): 
     const [associate, credential] = await Promise.all([cgs.associate(row.domainId), cgs.credential(row.domainId)]);
     if (!associate || !credential) return "end";
     return stamp(credential.passwordChangedAt) === stamp(row.pwdChangedAt) ? "keep" : "end";
-  } catch {
+  } catch (e) {
+    console.warn(`Session re-check skipped, CGSAuth unreachable: ${e instanceof Error ? e.name : "unknown error"}`);
     return "keep";
   }
 }

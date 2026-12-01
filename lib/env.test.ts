@@ -63,8 +63,7 @@ describe("parseEnv", () => {
   });
 
   it("refuses short secrets and placeholders, and accepts a real one", () => {
-    expect(paths({ ...BASE, RTM_SITE_PASSWORD: "abc" })).toEqual(["RTM_SITE_PASSWORD"]);
-    expect(paths({ ...BASE, RTM_SITE_PASSWORD: "changeme" })).toEqual(["RTM_SITE_PASSWORD"]);
+    expect(paths({ ...BASE, RTM_ADMIN_SECRET: "abc" })).toEqual(["RTM_ADMIN_SECRET"]);
     expect(paths({ ...BASE, RTM_ADMIN_SECRET: "<a long random secret>" })).toEqual(["RTM_ADMIN_SECRET"]);
     expect(paths({ ...BASE, RTM_ADMIN_SECRET: "k3Jd92-x8Vq0w1Lm" })).toEqual([]);
   });
