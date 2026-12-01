@@ -43,6 +43,8 @@ const MAX_TOASTS = 4;
 let toastSeq = 0;
 /** The nudge last shown, so a reconnect does not bring back one that was already closed. */
 let shownNudge = -1;
+/** Alerts are brought in line with the dev switch on the first snapshot after the page loads; a reconnect skips it. */
+let alertsSynced = false;
 
 /** Run once the tab is on screen: now, or when the person comes back to it. */
 function whenSeen(fn: () => void): void {
@@ -78,9 +80,13 @@ function apply(msg: StreamMsg) {
     ...(nudge ? { nudge } : null),
   }));
   if (devOn("toasts")) for (const t of msg.toasts) toast(t.kind, t.title, t.body);
-  // Every connect brings this browser's push subscription in line with the switch: one left over from a build
-  // without the dev bar (where alerts are always on) would otherwise keep pushing after the switch is off.
-  if (init) void (devOn("desktop") ? syncAlerts() : pauseAlerts()).catch(() => {});
+  // The first snapshot on a page brings this browser's push subscription in line with the switch: one left over from a
+  // build without the dev bar (where alerts are always on) would otherwise keep pushing after the switch is off.
+  // Sign-in and sign-out load the page afresh, so a new person always gets this; reconnects skip it.
+  if (init && !alertsSynced) {
+    alertsSynced = true;
+    void (devOn("desktop") ? syncAlerts() : pauseAlerts()).catch(() => {});
+  }
   const role = useConsole.getState().view?.role;
   if (role && !init && devOn("desktop")) alertWhileHidden(alertsFor(role, msg.nudges, msg.toasts));
 }
