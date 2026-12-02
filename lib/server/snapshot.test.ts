@@ -9,7 +9,7 @@ import type { Team, View } from "@/lib/types";
 import type { Runtime } from "./runtime";
 import { queueMapRev, saveQueueMap } from "./queueMapStore";
 import { memoryStore } from "@/lib/store/memory";
-import { type Since, initIdentity, initMsg, newSent, tickMsg } from "./snapshot";
+import { type Since, floorInfo, initIdentity, initMsg, newSent, tickMsg } from "./snapshot";
 import { emptyData, mergeMsg } from "@/lib/client/merge";
 import { canViewAs } from "./session";
 import { peopleFor } from "@/lib/engine/scope";
@@ -31,8 +31,9 @@ const AGENTS = [
 ];
 const BATCH = { toasts: [], nudges: [] };
 const ADMIN: View = { role: "admin", who: null };
-const ME = { domainId: "AG12345", name: "Ada Admin", role: "admin" as const, who: null };
-const AGENT_ME = { domainId: "AG23456", name: "Amara Reyes", role: "agent" as const, who: "u-amara" };
+const ME = { domainId: "AG12345", name: "Ada Admin", role: "admin" as const, who: null, org: "commercial" as const };
+const AGENT_ME = { domainId: "AG23456", name: "Amara Reyes", role: "agent" as const, who: "u-amara", org: "commercial" as const };
+const FLOOR = floorInfo("commercial", [{ org: "commercial", role: "admin", who: null }], "admin", ["commercial"]);
 
 describe("canViewAs", () => {
   it("is for Admins, and only while View as is on", () => {
@@ -58,9 +59,31 @@ describe("initIdentity", () => {
 
   it("an agent gets no directory from initMsg", () => {
     const { rt } = setup();
-    const m = initMsg({ ...rt, feed: { kind: "sim" }, pendingNudge: () => null } as unknown as Runtime, { role: "agent", who: "u-amara" }, AGENT_ME);
+    const m = initMsg({ ...rt, feed: { kind: "sim" }, pendingNudge: () => null } as unknown as Runtime, { role: "agent", who: "u-amara" }, AGENT_ME, FLOOR);
     expect(m.people).toBeNull();
     expect(m.me.role).toBe("agent");
+  });
+});
+
+describe("initMsg floor", () => {
+  const live = () => ({ ...setup().rt, feed: { kind: "gencloud" }, pendingNudge: () => null } as unknown as Runtime);
+
+  it("carries the floor viewed and the person's orgs, with their role and whether each org is connected", () => {
+    const orgs = [{ org: "gbd" as const, role: "tl" as const, who: "u-tl" }, { org: "specialty" as const, role: "agent" as const, who: "u-ag" }];
+    const me = { domainId: "AG34567", name: "Tia Lead", role: "tl" as const, who: "u-tl", org: "gbd" as const };
+    const m = initMsg(live(), { role: "tl", who: "u-tl" }, me, floorInfo("gbd", orgs, me.role, ["commercial", "gbd"]));
+    expect(m.floor).toBe("gbd");
+    expect(m.orgs).toEqual([{ org: "gbd", role: "tl", connected: true }, { org: "specialty", role: "agent", connected: false }]);
+    expect(m.canPrivateFloors).toBe(false);
+    expect("canSwitchFeed" in m).toBe(false);
+  });
+
+  it("lets only a real Admin have private floors, also while viewing as an agent", () => {
+    const m = initMsg(live(), { role: "agent", who: "u-amara" }, ME, FLOOR);
+    expect(m.canPrivateFloors).toBe(true);
+    expect(m.floor).toBe("commercial");
+    const senior = floorInfo("sim", [{ org: "commercial", role: "senior", who: null }], "senior", []);
+    expect(senior.canPrivateFloors).toBe(false);
   });
 });
 
@@ -175,7 +198,7 @@ describe("tickMsg deltas for one connection", () => {
     const s = setup();
     const rt = { ...s.rt, feed: { kind: "sim" }, pendingNudge: () => null } as unknown as Runtime;
     const sent = newSent();
-    const init = initMsg(rt, ADMIN, ME, sent);
+    const init = initMsg(rt, ADMIN, ME, FLOOR, sent);
     let since = s.now();
     /** The next tick's message, as the stream route would send it. */
     const next = (batch = { toasts: [], nudges: [] }) => { const m = tickMsg(rt, ADMIN, since, batch, sent); since = s.now(); return m; };
@@ -265,7 +288,7 @@ describe("tickMsg ledger and incidents across ticks", () => {
     const tl = peopleFor(engine.S, "tl").find(p => p.name === "Rina Velasco")!;
     const views: View[] = [{ role: "tl", who: tl.key }, { role: "agent", who: "u-amara" }, { role: "agent", who: "u-bea" }];
     const conns = views.map(view => ({ view, sent: newSent(), since: null as Since | null }));
-    for (const c of conns) { initMsg(rt, c.view, ME, c.sent); c.since = s.now(); }
+    for (const c of conns) { initMsg(rt, c.view, ME, FLOOR, c.sent); c.since = s.now(); }
     /** One engine second, then each connection's message for it. */
     const step = () => { engine.ingest.onHeartbeat(); engine.tick(); const batch = { toasts: [], nudges: [] }; const out = conns.map(c => tickMsg(rt, c.view, c.since, batch, c.sent)); conns.forEach(c => (c.since = s.now())); return out; };
     return { ...s, step };

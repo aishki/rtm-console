@@ -40,7 +40,7 @@ const batch: Batch = { nudges: [nudge("u-ann", 5)], toasts: [floorToast] };
 
 const point = (n: string) => `https://fcm.googleapis.com/fcm/send/${n}`;
 const sub = (n: string) => ({ endpoint: point(n), keys: { p256dh: "k", auth: "a" } });
-const me = (domainId: string) => ({ domainId, name: "Test", role: "agent" as const, who: null });
+const me = (domainId: string) => ({ domainId, name: "Test", role: "agent" as const, who: null, org: "commercial" as const });
 const sent = () => vi.mocked(webpush.sendNotification).mock.calls.map(c => ({ endpoint: (c[0] as { endpoint: string }).endpoint, note: JSON.parse(c[1] as string) as { n: number; nudge: unknown } }));
 const settle = () => new Promise(r => setTimeout(r, 0));
 

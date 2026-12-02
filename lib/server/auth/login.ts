@@ -1,5 +1,6 @@
 import type { Floor } from "@/lib/engine/scope";
-import { floorReady, identify } from "@/lib/engine/identity";
+import { defaultOrg, identifyAcross } from "@/lib/engine/identity";
+import type { OrgId } from "@/lib/orgs";
 import type { SessionRow, Store } from "@/lib/store/store";
 import { landingFor } from "../next";
 import type { CgsAuth } from "./cgsauth";
@@ -21,8 +22,8 @@ const busyText = (seconds: number) => `Too many attempts. Try again in ${Math.ce
 export interface LoginDeps {
   /** null while MONGODB_URI_CGSAUTH is unset: nobody gets in. */
   cgs: CgsAuth | null;
-  /** The floor roles are worked out from (the on-screen one). */
-  floor: () => Floor | null;
+  /** Every connected org's floor: roles are worked out from each. */
+  floors: () => { org: OrgId; floor: Floor | null }[];
   lists: { admins: Set<string>; seniors: Set<string> };
   store: Pick<Store, "createSession">;
 }
@@ -77,9 +78,9 @@ export async function checkDomainId(
   if (wait) return { status: 429, error: busyText(wait) };
   limits.check.hit(key, t);
 
-  // While the floor starts, everyone not on a list gets the same answer, before CGSAuth is asked: no existence signal.
-  const listed = deps.lists.admins.has(domainId) || deps.lists.seniors.has(domainId);
-  if (!listed && !floorReady(deps.floor())) return { status: 503, error: STARTING_TEXT };
+  // While a floor starts and nobody ready has them, everyone not on a list gets the same answer, before CGSAuth is
+  // asked: no existence signal.
+  if (identifyAcross(deps.floors(), domainId, deps.lists) === "starting") return { status: 503, error: STARTING_TEXT };
 
   let associate, credential;
   try {
@@ -88,7 +89,7 @@ export async function checkDomainId(
     return unavailable("check", e);
   }
   if (!associate || !credential) return { status: 404, error: UNKNOWN_TEXT };
-  const id = identify(deps.floor(), domainId, deps.lists);
+  const id = identifyAcross(deps.floors(), domainId, deps.lists);
   if (id === "starting") return { status: 503, error: STARTING_TEXT };
   if (!id) return { status: 404, error: UNKNOWN_TEXT };
   return { status: 200, domainId, initials: initialsOf(domainId) };
@@ -128,7 +129,7 @@ export async function signIn(
   // still runs: the floor can change while CGSAuth answers.
   const listed = deps.lists.admins.has(domainId) || deps.lists.seniors.has(domainId);
   if (!listed) {
-    const before = identify(deps.floor(), domainId, deps.lists);
+    const before = identifyAcross(deps.floors(), domainId, deps.lists);
     if (before === "starting") return { status: 503, error: STARTING_TEXT };
     if (!before) return { status: 404, error: UNKNOWN_TEXT };
   }
@@ -144,9 +145,10 @@ export async function signIn(
         case "temporary": return { status: 403, error: TEMPORARY_TEXT };
       }
     }
-    const id = identify(deps.floor(), domainId, deps.lists);
+    const id = identifyAcross(deps.floors(), domainId, deps.lists);
     if (id === "starting") return { status: 503, error: STARTING_TEXT };
     if (!id) return { status: 404, error: UNKNOWN_TEXT };
+    const home = id.find(r => r.org === defaultOrg(id))!;
 
     const cookie = newSessionValue();
     const session: SessionRow = {
@@ -157,12 +159,13 @@ export async function signIn(
       checkedAt: now,
       expiresAt: new Date(t + SESSION_MAX_AGE * 1000),
       pwdChangedAt: r.passwordChangedAt,
+      floor: null,
       ...who,
     };
     await deps.store.createSession(session);
     limits.login.clear(key);
     limits.loginId.clear(domainId);
-    return { status: 200, next: landingFor(body.next, id.role), session, cookie };
+    return { status: 200, next: landingFor(body.next, home.role), session, cookie };
   } catch (e) {
     return unavailable("login", e);
   }

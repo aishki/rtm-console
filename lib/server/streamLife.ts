@@ -7,13 +7,14 @@ export const STREAM_JITTER_MS = 30_000;
 export const streamLifetimeMs = (random: () => number = Math.random): number =>
   RECHECK_MS + Math.floor(random() * STREAM_JITTER_MS);
 
-/** A floor switch ends each stream after a random delay up to this long, so the browsers do not all reconnect at once. */
+/** A floor choice ends each of the session's streams after a random delay up to this long, so they do not all reconnect at once. */
 export const FLOOR_SWITCH_SPREAD_MS = 15_000;
 
 /**
  * Ends a stream so the browser reconnects and the new request is authorized afresh: after `lifetimeMs` (a session
- * that expired, was re-checked out or signed out elsewhere, or a role that changed), and shortly after the live floor
- * changes (an org or data source switch can change who someone is on it), spread by `floorDelay` over 15 seconds.
+ * that expired, was re-checked out or signed out elsewhere, or a role that changed), and shortly after the session's
+ * floor changes (another org can give someone another role), spread by `floorDelay` over 15 seconds. `watchFloor`
+ * watches only that session's floor (onSessionFloorChange), so another session's choice never ends this stream.
  * `end` runs at most once. Returns what stops the timers and the floor watch.
  */
 export function endStreamWhen(

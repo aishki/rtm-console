@@ -16,7 +16,7 @@ export const api = new Proxy({
     useConsole.setState({ view: { role, who: who ?? first ?? null } });
     return true;
   },
-  async setFeed(feed: string) { useConsole.setState({ feed }); return { feed, realNames: false }; },
+  async setFloor(floor: string) { const feed = floor === "sim" || floor === "demo" ? floor : "gencloud"; useConsole.setState({ floor, feed }); return { floor, feed, genesysOrg: feed === "gencloud" ? floor : null, realNames: false, cueAgent: null, notice: null }; },
   async peopleStates() { return { states: Object.fromEntries(useConsole.getState().agents.map((a: { name: string; state: string }) => [a.name, a.state])) }; },
   async validateImport() { throw new ApiError("This preview is not connected to a server, so the file was not checked."); },
   async startReplay() { throw new ApiError("This preview is not connected to a server, so no replay was started."); },

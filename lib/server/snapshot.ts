@@ -1,4 +1,6 @@
-import type { Agent, AgentView, InitMsg, QueueCounts, TickMsg, View } from "@/lib/types";
+import type { Agent, AgentView, FloorChoice, InitMsg, QueueCounts, Role, TickMsg, View } from "@/lib/types";
+import type { OrgId } from "@/lib/orgs";
+import type { OrgRole } from "@/lib/engine/identity";
 import { toView } from "@/lib/agentTimes";
 import { PERMS, inScope, leadersOf, peopleDirectory, scopeAgents, scopeIncidents, scopeLedger, scopeTeams, unsupervised, viewerName } from "@/lib/engine/scope";
 import { queueMapRev, loadQueueMap } from "./queueMapStore";
@@ -155,8 +157,19 @@ export function initIdentity(S: Parameters<typeof peopleDirectory>[0], me: Me, v
   return { me: { name: me.name, domainId: me.domainId, role: me.role }, people: viewAs ? peopleDirectory(S) : null };
 }
 
+/** The floor part of a snapshot. */
+export type FloorInfo = Pick<InitMsg, "floor" | "orgs" | "canPrivateFloors">;
+
+/**
+ * What a connection is told about floors: the one it views, the person's orgs (their role on each, and whether the
+ * org has a Genesys token: `connected`), and whether they may open a private floor (`realRole`: never a "View as" role).
+ */
+export function floorInfo(floor: FloorChoice, orgs: OrgRole[], realRole: Role, connected: OrgId[]): FloorInfo {
+  return { floor, orgs: orgs.map(({ org, role }) => ({ org, role, connected: connected.includes(org) })), canPrivateFloors: realRole === "admin" };
+}
+
 /** The first message on a connection. `sent` starts recording what the connection has from here. */
-export function initMsg(rt: Runtime, view: View, me: Me, sent?: Sent): InitMsg {
+export function initMsg(rt: Runtime, view: View, me: Me, floor: FloorInfo, sent?: Sent): InitMsg {
   const S = rt.engine.S;
   const viewAs = canViewAs(me);
   // A nudge that arrived while the agent's console was closed (they may have come from the desktop alert).
@@ -164,7 +177,7 @@ export function initMsg(rt: Runtime, view: View, me: Me, sent?: Sent): InitMsg {
   return {
     ...tickMsg(rt, view, null, { toasts: [], nudges: waiting ? [waiting] : [] }, sent),
     type: "init", view, ...initIdentity(S, me, viewAs),
-    feed: rt.feed.kind, realNames: usesRealNames(rt), genesysOrg: rt.genesysOrg ?? null, canSwitchFeed: PERMS[view.role].feed,
+    feed: rt.feed.kind, realNames: usesRealNames(rt), genesysOrg: rt.genesysOrg ?? null, ...floor,
     cueAgent: canCue(rt, PERMS[view.role], viewAs) ? cueAgentName(rt) : null,
     canCue: canCue(rt, PERMS[view.role], viewAs),
   };

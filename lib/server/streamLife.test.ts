@@ -1,10 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { RECHECK_MS } from "./auth/sessions";
 import { FLOOR_SWITCH_SPREAD_MS, STREAM_JITTER_MS, endStreamWhen, streamLifetimeMs } from "./streamLife";
+import { notifySessionFloor, onSessionFloorChange } from "./floor";
 
 afterEach(() => vi.useRealTimers());
 
-/** A stand-in for onFloorChange: records watchers and fires them on demand. */
+/** A stand-in for a floor watch: records watchers and fires them on demand. */
 function floorWatch() {
   const watchers = new Set<() => void>();
   return {
@@ -92,5 +93,27 @@ describe("endStreamWhen", () => {
     vi.advanceTimersByTime(5000);
     expect(end).not.toHaveBeenCalled();
     expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
+describe("endStreamWhen on a session's floor", () => {
+  it("ends only the streams of the session that chose another floor", () => {
+    vi.useFakeTimers();
+    const endA = vi.fn(), endA2 = vi.fn(), endB = vi.fn();
+    const watch = (sid: string) => (fn: () => void) => onSessionFloorChange(sid, fn);
+    const stops = [
+      endStreamWhen(endA, { lifetimeMs: 100_000, watchFloor: watch("sid-a") }),
+      endStreamWhen(endA2, { lifetimeMs: 100_000, watchFloor: watch("sid-a") }),
+      endStreamWhen(endB, { lifetimeMs: 100_000, watchFloor: watch("sid-b") }),
+    ];
+    notifySessionFloor("sid-a");
+    vi.advanceTimersByTime(FLOOR_SWITCH_SPREAD_MS);
+    expect(endA).toHaveBeenCalledTimes(1);
+    expect(endA2).toHaveBeenCalledTimes(1);
+    expect(endB).not.toHaveBeenCalled();
+    for (const stop of stops) stop();
+    notifySessionFloor("sid-b");
+    vi.advanceTimersByTime(FLOOR_SWITCH_SPREAD_MS);
+    expect(endB).not.toHaveBeenCalled();
   });
 });

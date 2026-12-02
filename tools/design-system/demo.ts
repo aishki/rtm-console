@@ -66,7 +66,7 @@ export const demo = {
   use(patch: Record<string, unknown> = {}): void {
     useConsole.setState({
       status: "ready", view: { role: "mgr", who: "demo:mgr" }, viewerName: "Sample, Morgan", leads, org, people: peopleDirectory({ org, agents, people }), t: T, mode: "live", feed: "sim",
-      realNames: false, genesysOrg: null, canSwitchFeed: false, staleFor: 0, agentsLoading: false, replay: null, rules, agents: views, incidents, ledger, toasts: [], nudge: null, ...patch,
+      realNames: false, genesysOrg: null, floor: null, orgs: [], canPrivateFloors: false, staleFor: 0, agentsLoading: false, replay: null, rules, agents: views, incidents, ledger, toasts: [], nudge: null, ...patch,
     });
   },
 };

@@ -32,15 +32,17 @@ const PURGE_MS = 5 * 60_000;
 
 /**
  * Delete ended sessions, and the push subscriptions left without one, now and every five minutes after; `onEnded` is
- * told the endpoints removed. Once per process, started after boot() (instrumentation-node.ts, which passes push's
- * forgetSubscriptions: taking it as an argument keeps this file from importing push.ts, which imports it). A failure
+ * told the endpoints removed, then `afterPurge` runs (it stops the private floors of ended sessions). Once per
+ * process, started after boot() (instrumentation-node.ts, which passes push's forgetSubscriptions and the runtime's
+ * sweep: taking them as arguments keeps this file from importing push.ts and runtime.ts, which import it). A failure
  * is logged and tried again at the next run.
  */
-export function scheduleSessionPurge(onEnded: (endpoints: string[]) => void): void {
+export function scheduleSessionPurge(onEnded: (endpoints: string[]) => void, afterPurge: (now: Date) => Promise<void> = async () => {}): void {
   if (g.__rtmPurge) return;
   const s = store();
   const purge = () => {
-    s.purgeSessions(new Date()).then(onEnded).catch((e: unknown) => {
+    const now = new Date();
+    s.purgeSessions(now).then(onEnded).then(() => afterPurge(now)).catch((e: unknown) => {
       console.error(`Session purge failed: ${e instanceof Error ? e.message : "unknown error"}`);
     });
   };
@@ -63,7 +65,6 @@ export const bootQueueMap = (): QueueMapRow[] | undefined => g.__rtmBoot?.queueM
 /** Undefined when the store left it to be read on first use (the memory store). */
 export const bootRoster = (org: OrgId): RosterNames | null | undefined => g.__rtmBoot?.rosters[org];
 export const bootSubscriptions = (): SavedSubscription[] => g.__rtmBoot?.subscriptions ?? [];
-export const bootActiveOrg = (): OrgId | undefined => g.__rtmBoot?.activeOrg;
 /** The highest call-out number saved; 0 without a database. */
 export const bootLastInstance = (): number => g.__rtmBoot?.lastInstance ?? 0;
 export const bootIncidentSeq = (): IncidentSeq | null => g.__rtmBoot?.incidentSeq ?? null;

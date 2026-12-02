@@ -1,6 +1,6 @@
 import { readJson } from "@/lib/server/guard";
-import { BAD_DOMAIN, reply, NO_KEY, ackNudge, ackTest, fail, parseDomain, parseRemarks, requestKey, tooMany } from "@/lib/server/desktop";
-import { liveRuntime } from "@/lib/server/runtime";
+import { BAD_DOMAIN, reply, NO_KEY, ackNudgeAcross, ackTest, fail, parseDomain, parseRemarks, requestKey, tooMany } from "@/lib/server/desktop";
+import { runningOrgRuntimes } from "@/lib/server/runtime";
 
 /** Acknowledge one nudge from the agent desktop app: { usdomain, remarks? }. The console, ledger and web pop-up clear at once. */
 export async function POST(req: Request, { params }: { params: Promise<{ id: string }> }) {
@@ -15,6 +15,6 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   if (slow) return slow;
   const remarks = parseRemarks(body.remarks);
   if (remarks && typeof remarks === "object") return fail(remarks);
-  const result = key === "test" ? ackTest(domain, id, remarks) : ackNudge(liveRuntime(), domain, id, remarks);
+  const result = key === "test" ? ackTest(domain, id, remarks) : ackNudgeAcross(runningOrgRuntimes(), domain, id, remarks);
   return "error" in result ? fail(result) : reply(result.nudge);
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { NO_ACCESS_TEXT, STARTING_TEXT } from "@/lib/server/auth/sessions";
+import { NOT_CONNECTED_TEXT, NO_ACCESS_TEXT, STARTING_TEXT } from "@/lib/server/auth/sessions";
 import { DOMAIN_ID_LENGTH, deniedOf, domainIdChars, looksLikeDomainId } from "./signIn";
 
 describe("domainIdChars", () => {
@@ -25,6 +25,7 @@ describe("deniedOf", () => {
   it("knows the server's two floor refusals and nothing else", () => {
     expect(deniedOf(403, NO_ACCESS_TEXT)).toBe("no-access");
     expect(deniedOf(503, STARTING_TEXT)).toBe("starting");
+    expect(deniedOf(503, NOT_CONNECTED_TEXT)).toBe("not-connected");
     expect(deniedOf(403, "Your role does not allow this action.")).toBeNull();
     expect(deniedOf(503, "Sign-in is unavailable right now. Try again shortly.")).toBeNull();
     expect(deniedOf(200, NO_ACCESS_TEXT)).toBeNull();

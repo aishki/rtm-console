@@ -58,7 +58,7 @@ describe("alerts on connect", () => {
     vi.stubGlobal("EventSource", FakeEventSource);
     vi.stubGlobal("fetch", vi.fn(async () => Response.json({})));
     await connect();
-    const init = { type: "init", t: 0, mode: "live", nudges: [], toasts: [], view: { role: "Admin" }, people: null, me: null, feed: "gencloud", realNames: false, genesysOrg: null, canSwitchFeed: false, cueAgent: null, canCue: false };
+    const init = { type: "init", t: 0, mode: "live", nudges: [], toasts: [], view: { role: "Admin" }, people: null, me: null, feed: "gencloud", realNames: false, genesysOrg: null, floor: "commercial", orgs: [], canPrivateFloors: false, cueAgent: null, canCue: false };
     return () => opened[0].onmessage!({ data: JSON.stringify(init) });
   }
 

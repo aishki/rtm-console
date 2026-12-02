@@ -3,7 +3,7 @@
 import type { CsvCols, MappedState } from "@/lib/csv/parse";
 import type { ImportSummary } from "@/lib/import/floor";
 import type { OrgId } from "@/lib/orgs";
-import type { AgentState, FeedKind, FloorSource, Incident, Instance, InvAction, Place, QueueMapResult, ReplayMeta, Role, Rule, RuleOverride, View } from "@/lib/types";
+import type { AgentState, FeedKind, FloorChoice, Incident, InitMsg, Instance, InvAction, Place, QueueMapResult, ReplayMeta, Role, Rule, RuleOverride, View } from "@/lib/types";
 import type { OverridePatch } from "@/lib/engine/overrides";
 import { pauseAlerts } from "./alerts";
 import { deniedOf } from "./signIn";
@@ -46,12 +46,22 @@ export const api = {
     await connect();
     return view;
   },
-  /** Switch the floor for everyone, to an org's Genesys feed or the simulator. The open stream follows with a fresh snapshot. */
-  async setFeed(source: FloorSource, org?: OrgId) {
-    const res = await post<{ feed: FeedKind; genesysOrg: OrgId | null; realNames: boolean; cueAgent: string | null }>("/api/feed", { source, org });
+  /**
+   * Choose the floor this session views: one of the person's orgs, or (Admins) their own simulator or demo floor.
+   * Nobody else's console changes. The stream is re-opened at once onto the new floor. `notice` says why an org
+   * shows nothing yet (no token, or still starting).
+   */
+  async setFloor(floor: FloorChoice) {
+    const res = await post<{ floor: FloorChoice; feed: FeedKind | null; genesysOrg: OrgId | null; realNames: boolean; cueAgent: string | null; notice: string | null }>("/api/floor", { floor });
     useConsole.setState({ nudge: null });
+    await connect();
     return res;
   },
+  /**
+   * What the floor switcher offers, read without the stream: the starting and no-access pages have none. `floor` is
+   * null when the person is not let in (they then have no orgs to switch to).
+   */
+  floors: () => call<{ floor: FloorChoice | null; orgs: InitMsg["orgs"]; canPrivateFloors: boolean }>("/api/floor"),
   /** Demo floor: move the cue agent to their next strike ("next") or pick a fresh one ("reset"). */
   async demoCue(action: "next" | "reset") {
     const res = await post<{ cueAgent: string | null; strikes: number }>("/api/demo/cue", { action });

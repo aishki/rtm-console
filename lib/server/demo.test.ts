@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { createEngine } from "@/lib/engine/engine";
 import { SimFeed } from "@/lib/feed/SimFeed";
-import { CUE_RULE, canCue, demoViewWho, pickCueAgent, warmInChunks } from "./demo";
-import type { Runtime } from "./runtime";
+import { CUE_RULE, canCue, demoCue, demoViewWho, pickCueAgent, warmInChunks } from "./demo";
+import type { DemoRuntime, Runtime } from "./runtime";
 
 const floor = () => {
   const engine = createEngine({}, { deriveAdh: true });
@@ -56,6 +56,31 @@ describe("where a role switch lands on the demo floor", () => {
   it("leaves the default alone off the demo floor or with no cue agent yet", () => {
     expect(demoViewWho(rt("sim", "demo:1"), "tl")).toBeNull();
     expect(demoViewWho(rt("demo", null), "tl")).toBeNull();
+  });
+});
+
+describe("the presenter's cue", () => {
+  const demo = (): DemoRuntime => {
+    const f = floor();
+    f.engine.S.agents.forEach(a => { a.state = "avail"; });
+    return { ...f, demo: { cueAgent: null, warming: false } } as unknown as DemoRuntime;
+  };
+
+  it("moves only the demo it is given, so two sessions' demos stay apart", () => {
+    const a = demo(), b = demo();
+    expect(demoCue(a, "reset")!.cueAgent).not.toBeNull();
+    expect(a.demo.cueAgent).not.toBeNull();
+    expect(b.demo.cueAgent).toBeNull();
+    const before = b.engine.S.agents.map(x => x.state).join();
+    demoCue(a, "next");
+    expect(b.engine.S.agents.map(x => x.state).join()).toBe(before);
+    expect(b.demo.cueAgent).toBeNull();
+  });
+
+  it("is refused while the demo is still warming", () => {
+    const a = demo();
+    a.demo.warming = true;
+    expect(demoCue(a, "reset")).toBeNull();
   });
 });
 

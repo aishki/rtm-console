@@ -139,18 +139,21 @@ describe.skipIf(!url)("PostgreSQL: migrations and the store", () => {
       .toEqual([[null, null, "acw", 120, 180], ["a", "mgr", "sl", 80, 85], ["b", "mgr", "sl", 85, 90]]);
   });
 
-  it("keeps an admin's rule edit with the role, and a switch of the floor", async () => {
+  it("keeps an admin's rule edit with the role, and each person's floor choice", async () => {
     const store = postgresStore(db, { foldMs: 20, importDir: null });
     const ab = (await store.loadRules()).find(r => r.id === "aband")!;
     ab.thr += 1; store.ruleChanged(ab, { role: "admin", who: null });
-    store.feedSwitched({ source: "gencloud", org: "commercial" }, { source: "gencloud", org: "gbd" }, { role: "admin", who: null }, new Date());
-    store.feedSwitched({ source: "gencloud", org: "gbd" }, { source: "sim", org: "gbd" }, { role: "senior", who: null }, new Date());
+    store.floorChosen({ role: "admin", who: null, domainId: "AG10001" }, "gbd", new Date());
+    store.floorChosen({ role: "admin", who: null, domainId: "AG10001" }, "sim", new Date());
+    store.floorChosen({ role: "tl", who: "tl9", domainId: "AG10002" }, "specialty", new Date());
     await store.flush();
-    const audit = await db.selectFrom("audit_event").select(["action", "actor_id", "actor_role", "target_id", "after"]).where("action", "in", ["rule.change", "feed.switch"]).where("actor_role", "in", ["admin", "senior"]).orderBy("audit_id").execute();
+    const rule = await db.selectFrom("audit_event").select(["actor_id", "actor_role", "target_id", "after"]).where("action", "=", "rule.change").where("actor_role", "=", "admin").orderBy("audit_id").execute();
+    expect(rule).toEqual([{ actor_id: null, actor_role: "admin", target_id: "aband", after: expect.objectContaining({ threshold: ab.thr }) }]);
+    const audit = await db.selectFrom("audit_event").select(["action", "actor_id", "actor_role", "actor_domain_id", "target_type", "target_id", "after"]).where("action", "=", "floor.choose").orderBy("audit_id").execute();
     expect(audit).toEqual([
-      { action: "rule.change", actor_id: null, actor_role: "admin", target_id: "aband", after: expect.objectContaining({ threshold: ab.thr }) },
-      { action: "feed.switch", actor_id: null, actor_role: "admin", target_id: "gbd", after: { source: "gencloud", org: "gbd" } },
-      { action: "feed.switch", actor_id: null, actor_role: "senior", target_id: "sim", after: { source: "sim", org: "gbd" } },
+      { action: "floor.choose", actor_id: null, actor_role: "admin", actor_domain_id: "AG10001", target_type: "floor", target_id: "gbd", after: { floor: "gbd" } },
+      { action: "floor.choose", actor_id: null, actor_role: "admin", actor_domain_id: "AG10001", target_type: "floor", target_id: "sim", after: { floor: "sim" } },
+      { action: "floor.choose", actor_id: "tl9", actor_role: "tl", actor_domain_id: "AG10002", target_type: "floor", target_id: "specialty", after: { floor: "specialty" } },
     ]);
   });
 
@@ -191,10 +194,8 @@ describe.skipIf(!url)("PostgreSQL: migrations and the store", () => {
   it("imports the queue map file once, while its table is empty", async () => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), "rtm-import-"));
     await fs.writeFile(path.join(dir, "queue-map.json"), JSON.stringify(MAP));
-    await fs.writeFile(path.join(dir, "genesys-org"), "gbd");
     const boot = await postgresStore(db, { importDir: dir, log: () => {} }).loadBoot();
     expect(boot.queueMap).toEqual(MAP);
-    expect(boot.activeOrg).toBe("gbd");
     await fs.writeFile(path.join(dir, "queue-map.json"), JSON.stringify(MAP.slice(0, 1)));
     expect((await postgresStore(db, { importDir: dir }).loadBoot()).queueMap).toEqual(MAP);
     const audit = await db.selectFrom("audit_event").select("action").where("target_type", "=", "queue_lob_map").execute();
@@ -258,7 +259,7 @@ describe.skipIf(!url)("PostgreSQL: migrations and the store", () => {
     expect(await db.selectFrom("person").select("person_id").where("person_id", "=", "g-a").executeTakeFirst()).toBeUndefined();
   });
 
-  it("keeps desktop-alert subscriptions and the org on screen", async () => {
+  it("keeps desktop-alert subscriptions", async () => {
     const store = postgresStore(db, { importDir: null });
     const sub = { endpoint: "https://fcm.googleapis.com/fcm/send/abc", keys: { p256dh: "k", auth: "a" } };
     store.subscriptionSaved({ sub, domainId: "AG10001", sessionHash: "s1" });
@@ -266,14 +267,11 @@ describe.skipIf(!url)("PostgreSQL: migrations and the store", () => {
     store.subscriptionDelivered(sub.endpoint);
     store.subscriptionSaved({ sub: { ...sub, endpoint: `${sub.endpoint}2` }, domainId: "AG10002", sessionHash: null });
     store.subscriptionRemoved(`${sub.endpoint}2`);
-    store.activeOrgChanged("specialty");
-    store.activeOrgChanged("commercial");
     await store.flush();
     const boot = await store.loadBoot();
     expect(boot.subscriptions).toEqual([{ sub, domainId: "AG20002", sessionHash: "s2", userAgent: "Chrome" }]);
     const row = await db.selectFrom("push_subscription").select("last_success_at").executeTakeFirstOrThrow();
     expect(row.last_success_at).toBeInstanceOf(Date);
-    expect(boot.activeOrg).toBe("commercial");
   });
 
   it("keeps rule overrides by Tower, Sub-Tower and LOB as versions, and loads the current ones", async () => {
@@ -579,7 +577,7 @@ describe.skipIf(!url)("PostgreSQL: migrations and the store", () => {
   it("keeps sessions: reads one until it expires, notes a check, signs out and purges", async () => {
     const store = postgresStore(db, { log: () => {} });
     const t0 = new Date("2026-12-02T12:00:00Z");
-    const row = (hash: string, expiresAt: Date) => ({ hash, domainId: "AG12345", name: "Test Agent", createdAt: t0, expiresAt, checkedAt: t0, pwdChangedAt: new Date("2026-11-01T00:00:00Z"), ip: "10.0.0.1", userAgent: "vitest" });
+    const row = (hash: string, expiresAt: Date) => ({ hash, domainId: "AG12345", name: "Test Agent", createdAt: t0, expiresAt, checkedAt: t0, pwdChangedAt: new Date("2026-11-01T00:00:00Z"), ip: "10.0.0.1", userAgent: "vitest", floor: null });
     const later = new Date(t0.getTime() + 12 * 3600_000);
     await store.createSession(row("h-live", later));
     expect(await store.readSessionRow("h-live", t0)).toEqual(row("h-live", later));
@@ -588,6 +586,10 @@ describe.skipIf(!url)("PostgreSQL: migrations and the store", () => {
     const at = new Date(t0.getTime() + 300_000);
     await store.sessionChecked("h-live", at);
     expect((await store.readSessionRow("h-live", t0))?.checkedAt).toEqual(at);
+    await store.setSessionFloor("h-live", "specialty");
+    expect((await store.readSessionRow("h-live", t0))?.floor).toBe("specialty");
+    await store.setSessionFloor("h-live", null);
+    expect((await store.readSessionRow("h-live", t0))?.floor).toBeNull();
     const sub = (n: string, sessionHash: string | null) => ({ sub: { endpoint: `https://fcm.googleapis.com/fcm/send/${n}`, keys: { p256dh: "k", auth: "a" } }, domainId: "AG12345", sessionHash });
     store.subscriptionSaved(sub("live", "h-live"));
     store.subscriptionSaved(sub("other", "h-other"));

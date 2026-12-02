@@ -9,8 +9,11 @@ import { api, attempt, signOut } from "@/lib/client/api";
 import { usePerms } from "@/lib/client/hooks";
 import { useConsole } from "@/lib/client/store";
 import { useDevSettings } from "@/lib/client/devSettings";
+import { chosenMessage } from "@/lib/client/floorMenu";
 import { orgOf } from "@/lib/orgs";
+import type { FloorChoice } from "@/lib/types";
 import { PurpleButton } from "@/components/ui/buttons";
+import { FloorSwitcher } from "./FloorSwitcher";
 
 /**
  * True once the feed has been silent for longer than the "Gencloud not responding" rule's
@@ -44,6 +47,20 @@ function useFeedPill() {
   return { bg: "#D9F5F5", fg: "#028283", dot: "#00BBBA", text: `Live feed · ${where}` };
 }
 
+/** The floor this session views, from the stream; choosing another re-opens the stream onto it. */
+function HeaderFloorSwitcher() {
+  const ready = useConsole(s => s.status === "ready");
+  const floor = useConsole(s => s.floor);
+  const orgs = useConsole(s => s.orgs);
+  const canPrivate = useConsole(s => s.canPrivateFloors);
+  const toast = useConsole(s => s.toast);
+  const choose = async (id: FloorChoice) => {
+    const res = await attempt(api.setFloor(id));
+    if (res) toast("info", ...chosenMessage(res));
+  };
+  return <FloorSwitcher floor={ready ? floor : null} orgs={orgs} canPrivateFloors={canPrivate} onChoose={choose} />;
+}
+
 /** The signed-in person (their own name, whoever they are viewing as) and Sign out. */
 function SignedIn() {
   const me = useConsole(s => s.me);
@@ -61,8 +78,8 @@ function SignedIn() {
 }
 
 /**
- * Under the navbar: who you are viewing as and what that role covers, the desktop-alert opt-in, feed status,
- * shift clock, and the signed-in person with Sign out. The developer controls (View as, data source, notification switches) live in the dev bar above.
+ * Under the navbar: who you are viewing as and what that role covers, the desktop-alert opt-in, the floor switcher,
+ * feed status, shift clock, and the signed-in person with Sign out. The developer controls (View as, data source, notification switches) live in the dev bar above.
  */
 export function ContextBar() {
   const view = useConsole(s => s.view);
@@ -112,6 +129,7 @@ export function ContextBar() {
         <span className="hidden items-center gap-1.5 text-[13px] font-semibold text-success-text md:inline-flex"><BellIcon />Desktop alerts on</span>
       )}
       <span aria-hidden="true" className="hidden h-5 w-px bg-hairline md:block" />
+      <HeaderFloorSwitcher />
       <div className="inline-flex h-8 items-center gap-2 rounded-pill px-3.5 text-[13px] font-semibold" style={{ background: feed.bg, color: feed.fg }}>
         <span className={`h-2 w-2 rounded-full ${"pulse" in feed && feed.pulse ? "animate-pulse" : ""}`} style={{ background: feed.dot }} />
         <span>{feed.text}</span>

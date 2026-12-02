@@ -1,18 +1,21 @@
-import type { Actor, Perms, View } from "@/lib/types";
+import type { Actor, FloorChoice, Perms, View } from "@/lib/types";
 import type { EngineState } from "@/lib/engine/escalation";
 import { PERMS, resolveView } from "@/lib/engine/scope";
-import { type Runtime, floorSource, runtimeFor } from "./runtime";
-import { NO_ACCESS_TEXT, STARTING_TEXT } from "./auth/sessions";
+import { isOrgId } from "@/lib/orgs";
+import type { OrgRole } from "@/lib/engine/identity";
+import { type Runtime, connectedOrgs, runtimeForFloor } from "./runtime";
+import { NOT_CONNECTED_TEXT, NO_ACCESS_TEXT, STARTING_TEXT } from "./auth/sessions";
 import { type Me, type Session, readSession } from "./session";
 
-export interface Ctx { sid: string; me: Me; view: View; perms: Perms; rt: Runtime; S: EngineState }
+/** `floor` is the floor the session chose (a replay may be running over it); `orgs` every org the person is on. */
+export interface Ctx { sid: string; me: Me; view: View; perms: Perms; rt: Runtime; S: EngineState; floor: FloorChoice; orgs: OrgRole[] }
 
 /** The signed-in person as the audit trail names them: the view they act as, plus their own Domain ID. */
-export const actorOf = (ctx: Ctx): Actor => ({ ...ctx.view, domainId: ctx.me.domainId });
+export const actorOf = (ctx: Pick<Ctx, "view" | "me">): Actor => ({ ...ctx.view, domainId: ctx.me.domainId });
 
 export const deny = (status: number, error: string): Response => Response.json({ error }, { status });
 
-/** The signed-in person, or the answer to give: 401 when nobody is signed in, 503 while the floor loads, 403 when they are not on it. */
+/** The signed-in person, or the answer to give: 401 when nobody is signed in, 503 while the floors load, 403 when they are on none. */
 export async function signedIn(): Promise<Session | Response> {
   const session = await readSession();
   if (!session) return deny(401, "Not signed in.");
@@ -24,10 +27,13 @@ export async function signedIn(): Promise<Session | Response> {
 export async function authorize(): Promise<Ctx | Response> {
   const session = await signedIn();
   if (session instanceof Response) return session;
-  const rt = runtimeFor(session.sid);
-  // The role comes from the floor on screen; a replay only re-snaps `who` onto its own people.
+  // Their replay, else the floor they chose; 503 while that floor has not started (an org without a token, say).
+  const rt = runtimeForFloor(session.sid, session.floor);
+  // An org without a token never starts: say so, rather than "starting" (which would suggest waiting).
+  if (!rt) return deny(503, isOrgId(session.floor) && !connectedOrgs().includes(session.floor) ? NOT_CONNECTED_TEXT : STARTING_TEXT);
+  // The role comes from the floor being viewed; a replay only re-snaps `who` onto its own people.
   const view = resolveView(rt.engine.S, session.view);
-  return { sid: session.sid, me: session.me, view, perms: PERMS[view.role], rt, S: rt.engine.S };
+  return { sid: session.sid, me: session.me, view, perms: PERMS[view.role], rt, S: rt.engine.S, floor: session.floor, orgs: session.orgs };
 }
 
 type Flag = "rulesEdit" | "invAct" | "export" | "ackAll" | "ir" | "replay" | "feed" | "mapping";
@@ -39,11 +45,11 @@ export async function authorizeFor(flag: Flag): Promise<Ctx | Response> {
   return ctx.perms[flag] ? ctx : deny(403, "Your role does not allow this action.");
 }
 
-/** Authorize a floor-data import. Imports feed the replay, which is off while the floor is on the live Genesys feed. */
+/** Authorize a floor-data import. Imports feed the replay, which is off while the caller is on an org's live Genesys floor (their own simulator or demo is fine). */
 export async function authorizeImport(): Promise<Ctx | Response> {
   const ctx = await authorizeFor("replay");
   if (ctx instanceof Response) return ctx;
-  return floorSource() === "gencloud" ? deny(403, "Importing floor data is turned off on the live Genesys feed.") : ctx;
+  return isOrgId(ctx.floor) ? deny(403, "Importing floor data is turned off on the live Genesys feed.") : ctx;
 }
 
 export async function readJson(req: Request): Promise<Record<string, unknown>> {
