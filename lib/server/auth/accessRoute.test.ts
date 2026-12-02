@@ -1,20 +1,19 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  LAST_ADMIN_TEXT, LOG_FAILED_TEXT, NOT_ASSOCIATE_TEXT, ROLE_DENIED_TEXT, SETTINGS_TEXT,
+  CHANGE_UNREACHABLE_TEXT, LAST_ADMIN_TEXT, LOG_FAILED_TEXT, VIEW_UNREACHABLE_TEXT, NOT_ASSOCIATE_TEXT, ROLE_DENIED_TEXT, SETTINGS_TEXT,
   type AccessView, accessCopy, accessRequest, accessView, changeAccess, refreshAccess,
 } from "./access";
 import type { AccessRole } from "./cgsone";
 import { fakeCgsOne } from "./cgsone.fake";
 import { fakeCgsAuth } from "./cgsauth.fake";
 import { fallbackAdmins } from "./lists";
-import { UNAVAILABLE_TEXT } from "./login";
 import type { Me } from "./sessions";
 import type { Role } from "@/lib/types";
 
 vi.mock("./lists", async importOriginal => ({ ...(await importOriginal<typeof import("./lists")>()), fallbackAdmins: vi.fn() }));
 
-const g = globalThis as unknown as { __accessCopy?: { timer?: ReturnType<typeof setInterval> } };
-const reset = () => { clearInterval(g.__accessCopy?.timer); delete g.__accessCopy; };
+const g = globalThis as unknown as { __accessCopy?: { timer?: ReturnType<typeof setInterval> }; __accessQueue?: Promise<unknown> };
+const reset = () => { clearInterval(g.__accessCopy?.timer); delete g.__accessCopy; delete g.__accessQueue; };
 
 const FALLBACK = "AG00001";
 const setFallback = (...ids: string[]) => vi.mocked(fallbackAdmins).mockReturnValue(new Set(ids));
@@ -162,13 +161,13 @@ describe("changing access", () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     const cgs = fakeCgsOne({ admins: ["AG11111", "AG22222"] });
     cgs.down = true;
-    expect(await changeAccess("revoke", "admin", "AG22222", me(), { cgs, cgsAuth: people() })).toEqual({ status: 503, error: UNAVAILABLE_TEXT });
-    expect(await changeAccess("grant", "admin", "AG33333", me(), { cgs, cgsAuth: people() })).toEqual({ status: 503, error: UNAVAILABLE_TEXT });
+    expect(await changeAccess("revoke", "admin", "AG22222", me(), { cgs, cgsAuth: people() })).toEqual({ status: 503, error: CHANGE_UNREACHABLE_TEXT });
+    expect(await changeAccess("grant", "admin", "AG33333", me(), { cgs, cgsAuth: people() })).toEqual({ status: 503, error: CHANGE_UNREACHABLE_TEXT });
     cgs.down = false;
     const auth = people();
     auth.down = true;
-    expect(await changeAccess("grant", "admin", "AG33333", me(), { cgs, cgsAuth: auth })).toEqual({ status: 503, error: UNAVAILABLE_TEXT });
-    expect(await changeAccess("grant", "admin", "AG33333", me(), { cgs, cgsAuth: null })).toEqual({ status: 503, error: UNAVAILABLE_TEXT });
+    expect(await changeAccess("grant", "admin", "AG33333", me(), { cgs, cgsAuth: auth })).toEqual({ status: 503, error: CHANGE_UNREACHABLE_TEXT });
+    expect(await changeAccess("grant", "admin", "AG33333", me(), { cgs, cgsAuth: null })).toEqual({ status: 503, error: CHANGE_UNREACHABLE_TEXT });
     expect(cgs.log).toHaveLength(0);
   });
 });
@@ -218,10 +217,99 @@ describe("the access view", () => {
     expect((await accessView({ cgs, cgsAuth: auth })).admins[0].name).toBeNull();
   });
 
-  it("a failed history read throws, for the route to answer 503", async () => {
-    const cgs = fakeCgsOne();
+  it("a failed history read keeps the lists from the copy and says the history is unavailable", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const cgs = fakeCgsOne({ admins: ["AG11111"], seniors: ["AG33333"] });
+    await refreshAccess(cgs);
     cgs.down = true;
-    await expect(accessView({ cgs, cgsAuth: people() })).rejects.toThrow();
+    const view = await accessView({ cgs, cgsAuth: people() });
+    expect(view.admins.map(p => p.domainId)).toEqual(["AG11111", FALLBACK]);
+    expect(view.seniors).toEqual([{ domainId: "AG33333", name: "Cy Three", source: "cgsone" }]);
+    expect(view.history).toEqual([]);
+    expect(view.historyUnavailable).toBe(true);
+    cgs.down = false;
+    expect((await accessView({ cgs, cgsAuth: people() })).historyUnavailable).toBeUndefined();
+  });
+
+  it("looks up at most 10 names at a time", async () => {
+    const ids = Array.from({ length: 30 }, (_, i) => `AG${String(70000 + i)}`);
+    const cgs = fakeCgsOne({ seniors: ids });
+    await refreshAccess(cgs);
+    const auth = people();
+    let inFlight = 0;
+    let most = 0;
+    vi.spyOn(auth, "associate").mockImplementation(async () => {
+      most = Math.max(most, ++inFlight);
+      await new Promise(r => setTimeout(r, 2));
+      inFlight--;
+      return null;
+    });
+    const view = await accessView({ cgs, cgsAuth: auth });
+    expect(view.seniors).toHaveLength(30);
+    expect(most).toBe(10);
+  });
+});
+
+describe("one change at a time", () => {
+  it("two Admins removing each other at the same moment leave one Admin", async () => {
+    setFallback();
+    const cgs = fakeCgsOne({ admins: ["AG11111", "AG22222"] });
+    const deps = { cgs, cgsAuth: people() };
+    const results = await Promise.all([
+      changeAccess("revoke", "admin", "AG22222", me("AG11111"), deps),
+      changeAccess("revoke", "admin", "AG11111", me("AG22222"), deps),
+    ]);
+    expect(results.map(r => r.status).sort()).toEqual([200, 409]);
+    expect(results.find(r => r.status === 409)).toEqual({ status: 409, error: LAST_ADMIN_TEXT });
+    expect((await cgs.members()).admins).toHaveLength(1);
+  });
+
+  it("a failed change does not stop the next one", async () => {
+    const cgs = fakeCgsOne({ admins: ["AG11111"] });
+    cgs.logFails = true;
+    const first = changeAccess("grant", "senior", "AG33333", me(), { cgs, cgsAuth: people() });
+    const auth = people();
+    vi.spyOn(auth, "associate").mockRejectedValueOnce(new Error("boom"));
+    const second = changeAccess("grant", "senior", "AG33333", me(), { cgs, cgsAuth: auth });
+    expect((await first).status).toBe(500);
+    expect((await second).status).toBe(503);
+    cgs.logFails = false;
+    expect((await changeAccess("grant", "senior", "AG33333", me(), { cgs, cgsAuth: people() })).status).toBe(200);
+  });
+});
+
+describe("after a change", () => {
+  it("re-reads once when the refresh fails, then shows the cached lists with the change laid over", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const cgs = fakeCgsOne({ admins: ["AG11111"], seniors: ["AG22222"] });
+    await refreshAccess(cgs);
+    const members = vi.spyOn(cgs, "members").mockRejectedValue(new Error("down"));
+    const lists = ok(await changeAccess("grant", "senior", "AG33333", me(), { cgs, cgsAuth: people() }));
+    expect(members).toHaveBeenCalledTimes(2);
+    expect(lists.seniors.map(p => p.domainId)).toEqual(["AG22222", "AG33333"]);
+    expect(cgs.stored.senior).toEqual(["AG22222", "AG33333"]);
+  });
+
+  it("a removal is laid over too", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const cgs = fakeCgsOne({ admins: ["AG11111"], seniors: ["AG22222"] });
+    await refreshAccess(cgs);
+    const real = cgs.members.bind(cgs);
+    // The fresh read before the removal works; both re-reads after it fail.
+    vi.spyOn(cgs, "members").mockImplementationOnce(real).mockRejectedValue(new Error("down"));
+    const lists = ok(await changeAccess("revoke", "senior", "AG22222", me(), { cgs, cgsAuth: people() }));
+    expect(lists.seniors).toEqual([]);
+  });
+
+  it("a failed history read after a change still answers 200, saying the history is unavailable", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const cgs = fakeCgsOne({ admins: ["AG11111"] });
+    vi.spyOn(cgs, "history").mockRejectedValue(new Error("down"));
+    const lists = ok(await changeAccess("grant", "senior", "AG33333", me(), { cgs, cgsAuth: people() }));
+    expect(lists.seniors.map(p => p.domainId)).toEqual(["AG33333"]);
+    expect(lists.history).toEqual([]);
+    expect(lists.historyUnavailable).toBe(true);
+    expect(lists.managedIn).toBe("cgsone");
   });
 });
 
@@ -254,10 +342,30 @@ describe("the access route", () => {
     expect((r.body as AccessView).admins.map(p => p.domainId)).toContain("AG33333");
   });
 
-  it("GET answers 503 when CGSONE is unreachable", async () => {
+  it("GET during an outage answers the last good copy, without history", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
-    const cgs = fakeCgsOne();
+    const cgs = fakeCgsOne({ admins: ["AG11111"], seniors: ["AG33333"] });
+    await refreshAccess(cgs);
     cgs.down = true;
-    expect(await accessRequest("GET", me(), {}, { cgs, cgsAuth: people() })).toEqual({ status: 503, body: { error: UNAVAILABLE_TEXT } });
+    const r = await accessRequest("GET", me(), {}, { cgs, cgsAuth: people() });
+    expect(r.status).toBe(200);
+    expect(r.body).toEqual({
+      admins: [{ domainId: "AG11111", name: "Ada One", source: "cgsone" }, { domainId: FALLBACK, name: "Fay Back", source: "settings" }],
+      seniors: [{ domainId: "AG33333", name: "Cy Three", source: "cgsone" }],
+      history: [],
+      managedIn: "cgsone",
+      historyUnavailable: true,
+    });
+  });
+
+  it("GET answers 503 only when CGSONE is unreachable and nothing was ever read", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const cgs = fakeCgsOne({ admins: ["AG11111"] });
+    cgs.down = true;
+    expect(await accessRequest("GET", me(), {}, { cgs, cgsAuth: people() })).toEqual({ status: 503, body: { error: VIEW_UNREACHABLE_TEXT } });
+    // It reads now when it can, rather than show empty lists.
+    cgs.down = false;
+    const r = await accessRequest("GET", me(), {}, { cgs, cgsAuth: people() });
+    expect((r.body as AccessView).admins.map(p => p.domainId)).toEqual(["AG11111", FALLBACK]);
   });
 });
