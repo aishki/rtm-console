@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { chosenMessage, floorEntries, floorLabel } from "./floorMenu";
+import { chosenMessage, floorEntries, floorLabel, loadingText } from "./floorMenu";
 
 const all = (role: "admin" | "senior") => (["commercial", "gbd", "specialty"] as const).map(org => ({ org, role, connected: org !== "specialty" }));
 
@@ -48,5 +48,13 @@ describe("chosenMessage", () => {
     expect(chosenMessage({ ...base, feed: "demo" })[0]).toBe("Demo floor is on");
     expect(chosenMessage({ ...base, feed: "sim", realNames: true })[1]).toBe("Team and agent names are real. Every state change, call-out and incident is invented.");
     expect(chosenMessage({ ...base, feed: "sim" })[1]).toBe("No Genesys roster was available, so the sample teams and names are in use.");
+  });
+});
+
+describe("loadingText", () => {
+  it("names the floor being loaded, or the floor in general at sign-in", () => {
+    expect(loadingText("gbd")).toBe("Loading Anthem GBD · US West…");
+    expect(loadingText("sim")).toBe("Loading Simulator…");
+    expect(loadingText(null)).toBe("Loading the floor…");
   });
 });

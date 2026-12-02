@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { syncAlerts } from "./alerts";
-import { connect, denied, resetAlertSyncForTests, disconnect, useConsole } from "./store";
+import { connect, denied, loadFloor, resetAlertSyncForTests, disconnect, useConsole } from "./store";
 
 vi.mock("./alerts", () => ({
   syncAlerts: vi.fn(async () => {}),
@@ -90,5 +90,44 @@ describe("alerts on connect", () => {
     await new Promise(r => setTimeout(r, 0));
     send();
     expect(syncAlerts).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("loading a floor", () => {
+  let opened: { onmessage: ((e: { data: string }) => void) | null }[] = [];
+  const init = (floor: string) => ({ type: "init", t: 0, mode: "live", nudges: [], toasts: [], view: { role: "admin", who: null }, people: null, me: null, feed: "gencloud", realNames: false, genesysOrg: floor, floor, orgs: [], canPrivateFloors: false, cueAgent: null, canCue: false });
+  beforeEach(() => {
+    opened = [];
+    class FakeEventSource {
+      static CLOSED = 2;
+      onmessage: ((e: { data: string }) => void) | null = null;
+      onerror: (() => void) | null = null;
+      readyState = 1;
+      constructor() { opened.push(this); }
+      close() {}
+    }
+    vi.stubGlobal("EventSource", FakeEventSource);
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({})));
+  });
+
+  it("shows the new floor as loading until its first snapshot, not the old floor's data", async () => {
+    await connect();
+    opened[0].onmessage!({ data: JSON.stringify(init("commercial")) });
+    expect(useConsole.getState().status).toBe("ready");
+
+    const loading = loadFloor("gbd");
+    expect(useConsole.getState()).toMatchObject({ status: "connecting", loadingFloor: "gbd" });
+    await loading;
+    expect(useConsole.getState().status).toBe("connecting");
+
+    opened[1].onmessage!({ data: JSON.stringify(init("gbd")) });
+    expect(useConsole.getState()).toMatchObject({ status: "ready", loadingFloor: null, floor: "gbd" });
+  });
+
+  it("forgets the floor it was loading when that floor turns the person away", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ error: "The console is starting. Try again in a minute." }, { status: 503 })));
+    await loadFloor("specialty");
+    expect(useConsole.getState()).toMatchObject({ status: "starting", loadingFloor: null });
   });
 });
