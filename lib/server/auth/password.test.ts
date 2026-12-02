@@ -45,6 +45,31 @@ describe("verifyPassword", () => {
     expect(cgs.throttles.get(ID)).toEqual({ passwordFailures: 0, lockedUntil: new Date(now.getTime() + 15 * 60_000) });
   });
 
+  it("still answers locked 15 when the lock write fails on the 10th wrong password", async () => {
+    const cgs = seed({ throttle: { passwordFailures: 9, lockedUntil: null } });
+    cgs.lockFails = true;
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    expect(await verifyPassword(cgs, ID, "nope", meta, now)).toEqual({ ok: false, reason: "locked", minutes: 15 });
+    expect(log).toHaveBeenCalledTimes(1);
+    expect(String(log.mock.calls[0][0])).not.toContain(ID);
+    expect(cgs.throttles.get(ID)?.passwordFailures).toBe(10);
+  });
+
+  it("stays locked, without comparing, when the count is at the limit and no lock exists, and retries the lock", async () => {
+    const cgs = seed({ throttle: { passwordFailures: 10, lockedUntil: null } });
+    cgs.lockFails = true;
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const compare = vi.spyOn(bcrypt, "compare");
+    const lock = vi.spyOn(cgs, "lock");
+    expect(await verifyPassword(cgs, ID, "right-pass", meta, now)).toEqual({ ok: false, reason: "locked", minutes: 15 });
+    expect(compare).not.toHaveBeenCalled();
+    expect(lock).toHaveBeenCalledWith(ID, new Date(now.getTime() + 15 * 60_000));
+    expect(cgs.events).toEqual([{ domainId: ID, outcome: "password_locked", ...meta }]);
+    cgs.lockFails = false;
+    expect(await verifyPassword(cgs, ID, "right-pass", meta, now)).toEqual({ ok: false, reason: "locked", minutes: 15 });
+    expect(cgs.throttles.get(ID)).toEqual({ passwordFailures: 0, lockedUntil: new Date(now.getTime() + 15 * 60_000) });
+  });
+
   it("shows at most 15 minutes for a far-future lock", async () => {
     const cgs = seed({ throttle: { passwordFailures: 0, lockedUntil: new Date("9999-12-31T00:00:00Z") } });
     expect(await verifyPassword(cgs, ID, "right-pass", meta, now)).toEqual({ ok: false, reason: "locked", minutes: 15 });

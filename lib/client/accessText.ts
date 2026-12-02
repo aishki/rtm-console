@@ -1,0 +1,29 @@
+import type { AccessRole } from "@/lib/server/auth/cgsone";
+import type { HistoryRow, Person } from "@/lib/server/auth/access";
+
+export const ROLE_LABEL: Record<AccessRole, string> = { admin: "Admin", senior: "Senior Leader" };
+export const SETTINGS_NOTE = "Access is managed in server settings until CGS One is connected.";
+export const HISTORY_UNAVAILABLE = "History is unavailable while CGS One cannot be reached.";
+
+/** The name when known, else the Domain ID. */
+export const nameOrId = (name: string | null, domainId: string) => name?.trim() || domainId;
+
+/** Only people held in CGS One can be removed here; server-settings Admins cannot. */
+export const canRemove = (p: Person, managedIn: "cgsone" | "settings") => managedIn === "cgsone" && p.source === "cgsone";
+
+/** "2 Dec 2026 14:05", in the given time zone (the viewer's by default). */
+export function whenText(iso: string, timeZone?: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  const parts = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone }).formatToParts(d);
+  const get = (t: string) => parts.find(p => p.type === t)?.value ?? "";
+  return `${get("day")} ${get("month")} ${get("year")} ${get("hour")}:${get("minute")}`;
+}
+
+/** "Ben Cruz granted Senior Leader to Cy Lim" (revoked: "removed Senior Leader from"). Names fall back to Domain IDs. */
+export function historyLine(h: HistoryRow): string {
+  const by = nameOrId(h.approvedByName, h.approvedBy);
+  const to = nameOrId(h.targetName, h.targetDomainId);
+  const role = ROLE_LABEL[h.role] ?? h.role;
+  return h.action === "grant" ? `${by} granted ${role} to ${to}` : `${by} removed ${role} from ${to}`;
+}

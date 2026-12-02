@@ -182,7 +182,7 @@ export function cgsAuth(): CgsAuth | null {
     return null;
   }
   if (g.__cgsAuth?.uri !== uri) {
-    const client = new MongoClient(uri, { maxPoolSize: 5, serverSelectionTimeoutMS: 4000, connectTimeoutMS: 4000 });
+    const client = new MongoClient(uri, { maxPoolSize: 5, serverSelectionTimeoutMS: 4000, connectTimeoutMS: 4000, socketTimeoutMS: 4000 });
     g.__cgsAuth = { uri, auth: new MongoCgsAuth(client) };
   }
   return g.__cgsAuth.auth;

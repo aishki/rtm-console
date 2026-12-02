@@ -12,6 +12,8 @@ export type FakeCgsAuth = CgsAuth & {
   throttles: Map<string, Throttle>;
   /** Make every call fail, as when CGSAuth is unreachable. */
   down: boolean;
+  /** Make only lock() fail, as when the lock write times out. */
+  lockFails: boolean;
 };
 
 /** An in-memory CGSAuth for tests. Mirrors the real one's Domain ID checks, lockout and audit behaviour. */
@@ -31,6 +33,7 @@ export function fakeCgsAuth(seed: FakeSeed = {}): FakeCgsAuth {
     events,
     throttles,
     down: false,
+    lockFails: false,
     async associate(raw) { check(); const id = normalizeDomainId(raw); return id ? associates.get(id) ?? null : null; },
     async credential(raw) { check(); const id = normalizeDomainId(raw); return id ? credentials.get(id) ?? null : null; },
     async throttle(raw) {
@@ -49,6 +52,7 @@ export function fakeCgsAuth(seed: FakeSeed = {}): FakeCgsAuth {
     },
     async lock(raw, until) {
       check();
+      if (fake.lockFails) throw new Error("lock write failed");
       throttles.set(need(raw), { lockedUntil: until, passwordFailures: 0 });
     },
     async clearFailures(raw) {
