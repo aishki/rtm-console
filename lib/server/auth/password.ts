@@ -12,6 +12,15 @@ export type PasswordResult =
   | { ok: true; associate: Associate; passwordChangedAt: Date | null }
   | { ok: false; reason: "unknown" | "wrong" | "locked" | "temporary"; minutes?: number };
 
+/** Writes the lock; if that fails, logs the error name only. The caller answers locked either way. */
+async function lockBestEffort(cgs: CgsAuth, domainId: string, now: Date): Promise<void> {
+  try {
+    await cgs.lock(domainId, new Date(now.getTime() + LOCK_MS));
+  } catch (e) {
+    console.error(`CGSAuth lock write failed: ${e instanceof Error ? e.name : "unknown error"}`);
+  }
+}
+
 /**
  * Checks a normalised Domain ID and password against CGSAuth, in the order of cgsone's `authorizeWithPassword`.
  * Audit writes are best effort; any other CGSAuth failure propagates so the caller can answer 503.
@@ -36,8 +45,13 @@ export async function verifyPassword(
   // Both are read for every ID so unknown and known IDs cost the same.
   const [credential, throttle] = await Promise.all([cgs.credential(domainId), cgs.throttle(domainId)]);
   const lockedUntil = credential ? throttle?.lockedUntil : null;
-  if (lockedUntil && lockedUntil.getTime() > now.getTime()) {
+  const lockedNow = !!lockedUntil && lockedUntil.getTime() > now.getTime();
+  // A count at the limit with no live lock means an earlier lock write failed: stay locked (fail closed) and retry it.
+  const lockLost = !!credential && !lockedNow && (throttle?.passwordFailures ?? 0) >= MAX_FAILURES;
+  if (lockLost) await lockBestEffort(cgs, domainId, now);
+  if (lockedNow || lockLost) {
     await audit("password_locked");
+    if (lockLost || !lockedUntil) return { ok: false, reason: "locked", minutes: LOCK_MS / 60000 };
     const minutes = Math.ceil((lockedUntil.getTime() - now.getTime()) / 60000);
     return { ok: false, reason: "locked", minutes: Math.min(minutes, LOCK_MS / 60000) };
   }
@@ -48,7 +62,7 @@ export async function verifyPassword(
   if (!matches) {
     await audit("bad_password");
     if ((await cgs.addFailure(domainId)) >= MAX_FAILURES) {
-      await cgs.lock(domainId, new Date(now.getTime() + LOCK_MS));
+      await lockBestEffort(cgs, domainId, now);
       return { ok: false, reason: "locked", minutes: LOCK_MS / 60000 };
     }
     return { ok: false, reason: "wrong" };
