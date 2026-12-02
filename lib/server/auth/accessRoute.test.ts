@@ -1,16 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  CHANGE_UNREACHABLE_TEXT, LAST_ADMIN_TEXT, LOG_FAILED_TEXT, VIEW_UNREACHABLE_TEXT, NOT_ASSOCIATE_TEXT, ROLE_DENIED_TEXT, SETTINGS_TEXT,
+  APPLY_UNCERTAIN_TEXT, CHANGE_UNREACHABLE_TEXT, LAST_ADMIN_TEXT, LOG_FAILED_TEXT, VIEW_UNREACHABLE_TEXT, NOT_ASSOCIATE_TEXT, ROLE_DENIED_TEXT, SETTINGS_TEXT,
   type AccessView, accessCopy, accessRequest, accessView, changeAccess, refreshAccess,
 } from "./access";
 import type { AccessRole } from "./cgsone";
 import { fakeCgsOne } from "./cgsone.fake";
 import { fakeCgsAuth } from "./cgsauth.fake";
-import { fallbackAdmins } from "./lists";
+import { fallbackAdmins } from "./fallback";
 import type { Me } from "./sessions";
 import type { Role } from "@/lib/types";
 
-vi.mock("./lists", async importOriginal => ({ ...(await importOriginal<typeof import("./lists")>()), fallbackAdmins: vi.fn() }));
+vi.mock("./fallback", () => ({ fallbackAdmins: vi.fn() }));
 
 const g = globalThis as unknown as { __accessCopy?: { timer?: ReturnType<typeof setInterval> }; __accessQueue?: Promise<unknown> };
 const reset = () => { clearInterval(g.__accessCopy?.timer); delete g.__accessCopy; delete g.__accessQueue; };
@@ -143,8 +143,9 @@ describe("changing access", () => {
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
     const cgs = fakeCgsOne({ admins: ["AG11111"] });
     cgs.writeFails = true;
-    expect(await changeAccess("grant", "senior", "AG33333", me(), { cgs, cgsAuth: people() })).toEqual({ status: 500, error: LOG_FAILED_TEXT });
+    expect(await changeAccess("grant", "senior", "AG33333", me(), { cgs, cgsAuth: people() })).toEqual({ status: 500, error: APPLY_UNCERTAIN_TEXT });
     expect(cgs.stored.senior).toEqual([]);
+    expect(accessCopy().loadedAt).not.toBeNull(); // refreshed on that path
     expect(error).toHaveBeenCalledTimes(1);
     const line = error.mock.calls[0].map(String).join(" ");
     expect(line).toContain("not applied");
@@ -259,9 +260,23 @@ describe("one change at a time", () => {
       changeAccess("revoke", "admin", "AG22222", me("AG11111"), deps),
       changeAccess("revoke", "admin", "AG11111", me("AG22222"), deps),
     ]);
-    expect(results.map(r => r.status).sort()).toEqual([200, 409]);
-    expect(results.find(r => r.status === 409)).toEqual({ status: 409, error: LAST_ADMIN_TEXT });
-    expect((await cgs.members()).admins).toHaveLength(1);
+    // The second is refused: by then its actor is no longer an Admin.
+    expect(results.map(r => r.status).sort()).toEqual([200, 403]);
+    expect(results.find(r => r.status === 403)).toEqual({ status: 403, error: ROLE_DENIED_TEXT });
+    expect((await cgs.members()).admins).toEqual(["AG11111"]);
+  });
+
+  it("an Admin removed by a change queued ahead of theirs cannot make theirs (three Admins)", async () => {
+    setFallback();
+    const cgs = fakeCgsOne({ admins: ["AG11111", "AG22222", "AG33333"] });
+    await refreshAccess(cgs);
+    const deps = { cgs, cgsAuth: people() };
+    const results = await Promise.all([
+      changeAccess("revoke", "admin", "AG11111", me("AG22222"), deps), // B removes A
+      changeAccess("revoke", "admin", "AG22222", me("AG11111"), deps), // A removes B, queued behind
+    ]);
+    expect(results.map(r => r.status)).toEqual([200, 403]);
+    expect((await cgs.members()).admins.sort()).toEqual(["AG22222", "AG33333"]);
   });
 
   it("a failed change does not stop the next one", async () => {
@@ -275,6 +290,36 @@ describe("one change at a time", () => {
     expect((await second).status).toBe(503);
     cgs.logFails = false;
     expect((await changeAccess("grant", "senior", "AG33333", me(), { cgs, cgsAuth: people() })).status).toBe(200);
+  });
+});
+
+describe("a stale read", () => {
+  it("a slow read that began before a revoke does not put the removed Admin back", async () => {
+    setFallback();
+    const cgs = fakeCgsOne({ admins: ["AG11111", "AG22222"] });
+    await refreshAccess(cgs);
+    const realMembers = cgs.members.bind(cgs);
+    let release!: () => void;
+    const gate = new Promise<void>(r => { release = r; });
+    const stale = await realMembers(); // what the timer's read saw before the revoke
+    vi.spyOn(cgs, "members").mockImplementationOnce(async () => { await gate; return stale; });
+    const slow = refreshAccess(cgs);
+    ok(await changeAccess("revoke", "admin", "AG22222", me("AG11111"), { cgs, cgsAuth: people() }));
+    release();
+    expect(await slow).toBe(false);
+    expect([...accessCopy().admins]).toEqual(["AG11111"]);
+  });
+
+  it("stops asking CGSAuth for names after the first failure that is not 'not found'", async () => {
+    setFallback();
+    const cgs = fakeCgsOne({ admins: ["AG11111", "AG22222", "AG33333"] });
+    await refreshAccess(cgs);
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const auth = people();
+    const lookup = vi.spyOn(auth, "associate").mockRejectedValue(new Error("down"));
+    const view = await accessView({ cgs, cgsAuth: auth });
+    expect(lookup.mock.calls.length).toBeLessThanOrEqual(10);
+    expect(view.admins.every(a => a.name === null)).toBe(true);
   });
 });
 

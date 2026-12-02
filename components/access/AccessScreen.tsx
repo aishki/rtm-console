@@ -35,7 +35,12 @@ export function AccessScreen() {
 
   const run = useCallback(async (action: () => Promise<AccessView>): Promise<boolean> => {
     setBusy(true); setError(null);
-    try { setView(await action()); return true; } catch (e) { setError(messageOf(e)); return false; } finally { setBusy(false); }
+    try { setView(await action()); return true; } catch (e) {
+      setError(messageOf(e));
+      // The change may or may not have applied: show what is true now, keeping the error.
+      try { setView(await api.access()); } catch { /* keep the lists as they were */ }
+      return false;
+    } finally { setBusy(false); }
   }, []);
 
   const add = async (e: FormEvent) => {

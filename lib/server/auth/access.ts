@@ -1,7 +1,7 @@
 import { AccessApplyError, AccessLogError, GROUP, cgsOne, type AccessRole, type CgsOne, type GrantRow } from "./cgsone";
 import type { CgsAuth } from "./cgsauth";
 import { normalizeDomainId } from "./domainId";
-import { fallbackAdmins } from "./lists";
+import { fallbackAdmins } from "./fallback";
 import type { Me } from "./sessions";
 
 // The Admins and Senior Leaders as last read from CGSONE, kept in memory so every sign-in and request stays synchronous.
@@ -13,9 +13,11 @@ interface AccessState {
   timer?: ReturnType<typeof setInterval>;
   /** True while the last successful read had both groups empty (so the warning is logged on change only). */
   empty?: boolean;
+  /** Bumped by every change that reached CGSONE; a read that began before a bump is stale and is discarded. */
+  gen: number;
 }
 const g = globalThis as unknown as { __accessCopy?: AccessState };
-const state = (): AccessState => (g.__accessCopy ??= { admins: new Set(), seniors: new Set(), loadedAt: null });
+const state = (): AccessState => (g.__accessCopy ??= { admins: new Set(), seniors: new Set(), loadedAt: null, gen: 0 });
 
 export const REFRESH_MS = 60_000;
 export const FIRST_READ_MS = 5_000;
@@ -31,8 +33,11 @@ export async function refreshAccess(given?: CgsOne | null): Promise<boolean> {
     // Inside the try: opening the client can throw too, and that must keep the last good copy as well.
     const cgs = given === undefined ? cgsOne() : given;
     if (!cgs) return false;
+    const startedAt = state().gen;
     const { admins, seniors } = await cgs.members();
     const s = state();
+    // A change landed while this read was in flight: the read may predate it, so it must not overwrite the newer copy.
+    if (s.gen !== startedAt) return false;
     s.admins = new Set(admins);
     s.seniors = new Set(seniors);
     s.loadedAt = new Date();
@@ -69,6 +74,8 @@ export const SETTINGS_TEXT = "Access is managed in server settings until CGS One
 export const LOG_FAILED_TEXT = "We could not record this access change, so it was not applied. Please try again.";
 export const NOT_ASSOCIATE_TEXT = "Associate not found";
 export const LAST_ADMIN_TEXT = "There must always be at least one Admin.";
+/** The membership write failed after the change was logged: it may or may not have taken effect. */
+export const APPLY_UNCERTAIN_TEXT = "This change was recorded but may not have been applied. Reload the page to check.";
 export const ROLE_DENIED_TEXT = "Your role does not allow this action.";
 const INVALID_ID_TEXT = "Enter a Domain ID: two letters and five digits.";
 const INVALID_ROLE_TEXT = "Choose Admin or Senior Leader.";
@@ -122,13 +129,17 @@ async function namesFor(ids: Iterable<string>, auth: CgsAuth | null): Promise<Ma
   const names = new Map<string, string | null>(unique.map(id => [id, null]));
   if (!auth) return names;
   let next = 0;
+  let broken = false;
   const worker = async () => {
-    while (next < unique.length) {
+    while (!broken && next < unique.length) {
       const id = unique[next++];
       try {
         const a = await auth.associate(id);
         if (a) names.set(id, `${a.firstName} ${a.lastName}`.trim() || null);
-      } catch { /* shown by Domain ID */ }
+      } catch {
+        // CGSAuth is failing, not just missing this person: stop asking; the rest show by Domain ID.
+        broken = true;
+      }
     }
   };
   await Promise.all(Array.from({ length: Math.min(NAME_LOOKUPS, unique.length) }, worker));
@@ -221,6 +232,8 @@ async function applyChange(
   deps: AccessDeps & { cgs: CgsOne },
 ): Promise<{ status: 200; lists: AccessView } | Refusal> {
   const { cgs } = deps;
+  // The actor may have been removed by a change queued ahead of this one (judged on the copy, once there is one).
+  if (state().loadedAt && !state().admins.has(me.domainId) && !fallbackAdmins().has(me.domainId)) return { status: 403, error: ROLE_DENIED_TEXT };
   try {
     if (op === "grant") {
       if (!deps.cgsAuth) return { status: 503, error: CHANGE_UNREACHABLE_TEXT };
@@ -242,12 +255,15 @@ async function applyChange(
       const c = e.cause as { name?: unknown; code?: unknown } | undefined;
       const cause = c && typeof c.name === "string" ? ` (${c.name}${typeof c.code === "number" ? ` ${c.code}` : ""})` : "";
       console.error(`An access ${op} was logged in CGSONE but its membership write failed, so it was not applied: ${errorText(e)}${cause}`);
-      return { status: 500, error: LOG_FAILED_TEXT };
+      state().gen++;
+      await refreshAccess(cgs);
+      return { status: 500, error: APPLY_UNCERTAIN_TEXT };
     }
     console.error(`An access ${op} failed: ${errorText(e)}`);
     return { status: 503, error: CHANGE_UNREACHABLE_TEXT };
   }
 
+  state().gen++;
   // Sign-ins see the change now, not at the next minute's refresh. If the re-read fails twice, the Admin still sees their
   // change: the cached lists with it laid over (the next good refresh replaces them).
   const refreshed = (await refreshAccess(cgs)) || (await refreshAccess(cgs));
