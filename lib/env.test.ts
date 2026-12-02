@@ -185,8 +185,8 @@ describe("CGSAuth sign-in settings", () => {
     expect(paths({ ...BASE, MONGODB_URI_CGSAUTH: "mongodb+srv://user:secret@cluster.example.net/cgsauth?retryWrites=true" })).toEqual([]);
   });
 
-  it("reads the admin and senior lists, and keeps only well-formed Domain IDs", () => {
-    expect(paths({ ...BASE, RTM_ADMIN_IDS: "AG12345, ag54321", RTM_SENIOR_IDS: "AG11111" })).toEqual([]);
+  it("reads the admin fallback list, and keeps only well-formed Domain IDs", () => {
+    expect(paths({ ...BASE, RTM_ADMIN_IDS: "AG12345, ag54321" })).toEqual([]);
     expect(idList("AG12345, ag54321,bad")).toEqual(new Set(["AG12345", "AG54321"]));
     expect(idList(undefined)).toEqual(new Set());
     expect(idList("")).toEqual(new Set());

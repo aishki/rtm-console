@@ -70,9 +70,8 @@ const fields = {
   MONGODB_URI_CGSAUTH: mongoUrl().optional(),
   /** The CGSONE database, where RTM's access groups (rtmadmins, rtmseniors) and their change log live. Unset = access is managed in server settings. */
   MONGODB_URI_CGSONE: mongoUrl().optional(),
-  /** Comma-separated Domain IDs that sign in as Admin and as Senior Leader. Malformed entries are ignored (see idList). */
+  /** Emergency fallback: comma-separated Domain IDs that always sign in as Admin (Admins and Senior Leaders otherwise come from CGSONE). Malformed entries are ignored (see idList). */
   RTM_ADMIN_IDS: text().optional(),
-  RTM_SENIOR_IDS: text().optional(),
   RTM_TIME_ZONE: text().refine(validZone, "is not a time zone (use an IANA name such as America/New_York)").default("America/New_York"),
 
   GENESYS_TOKEN: text().optional(),
