@@ -5,7 +5,7 @@ import type { ImportSummary } from "@/lib/import/floor";
 import type { OrgId } from "@/lib/orgs";
 import type { AgentState, FeedKind, FloorChoice, Incident, InitMsg, Instance, InvAction, Place, QueueMapResult, ReplayMeta, Role, Rule, RuleOverride, View } from "@/lib/types";
 import type { AccessRole } from "@/lib/server/auth/cgsone";
-import type { AccessView } from "@/lib/server/auth/access";
+import type { AccessPage } from "@/lib/server/auth/access";
 import type { OverridePatch } from "@/lib/engine/overrides";
 import { pauseAlerts } from "./alerts";
 import { deniedOf } from "./signIn";
@@ -45,9 +45,9 @@ const accessBody = (method: "POST" | "DELETE", domainId: string, role: AccessRol
 
 export const api = {
   /** Admins only: who holds Admin and Senior Leader access, and the history of changes. */
-  access: () => call<AccessView>("/api/access"),
-  grantAccess: (domainId: string, role: AccessRole) => call<AccessView>("/api/access", accessBody("POST", domainId, role)),
-  revokeAccess: (domainId: string, role: AccessRole) => call<AccessView>("/api/access", accessBody("DELETE", domainId, role)),
+  access: () => call<AccessPage>("/api/access"),
+  grantAccess: (domainId: string, role: AccessRole) => call<AccessPage>("/api/access", accessBody("POST", domainId, role)),
+  revokeAccess: (domainId: string, role: AccessRole) => call<AccessPage>("/api/access", accessBody("DELETE", domainId, role)),
   /** Dev "View as": switch role or person, then re-open the stream for the new span. */
   async setView(role: Role, who: string | null) {
     const { view } = await post<{ view: View }>("/api/session", { role, who });

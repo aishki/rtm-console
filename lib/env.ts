@@ -72,6 +72,10 @@ const fields = {
   MONGODB_URI_CGSONE: mongoUrl().optional(),
   /** Emergency fallback: comma-separated Domain IDs that always sign in as Admin (Admins and Senior Leaders otherwise come from CGSONE). Malformed entries are ignored (see idList). */
   RTM_ADMIN_IDS: text().optional(),
+  /** "true": only the Admins in RTM_ACCESS_MANAGERS may add or remove people on the Access screen. Unset or "false": every Admin may. */
+  RTM_ACCESS_LOCKED: z.enum(["true", "false"], { error: 'must be "true" or "false"' }).optional(),
+  /** Comma-separated Domain IDs who may still add and remove people while RTM_ACCESS_LOCKED is "true" (they must also be Admins). Malformed entries are ignored (see idList). */
+  RTM_ACCESS_MANAGERS: text().optional(),
   RTM_TIME_ZONE: text().refine(validZone, "is not a time zone (use an IANA name such as America/New_York)").default("America/New_York"),
 
   GENESYS_TOKEN: text().optional(),

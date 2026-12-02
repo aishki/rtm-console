@@ -1,16 +1,19 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  APPLY_UNCERTAIN_TEXT, CHANGE_UNREACHABLE_TEXT, LAST_ADMIN_TEXT, LOG_FAILED_TEXT, VIEW_UNREACHABLE_TEXT, NOT_ASSOCIATE_TEXT, ROLE_DENIED_TEXT, SETTINGS_TEXT,
+  ACCESS_LOCKED_TEXT, APPLY_UNCERTAIN_TEXT, CHANGE_UNREACHABLE_TEXT, LAST_ADMIN_TEXT, LOG_FAILED_TEXT, VIEW_UNREACHABLE_TEXT, NOT_ASSOCIATE_TEXT, ROLE_DENIED_TEXT, SETTINGS_TEXT,
   type AccessView, accessCopy, accessRequest, accessView, changeAccess, refreshAccess,
 } from "./access";
 import type { AccessRole } from "./cgsone";
 import { fakeCgsOne } from "./cgsone.fake";
 import { fakeCgsAuth } from "./cgsauth.fake";
 import { fallbackAdmins } from "./fallback";
+import { accessLock } from "./accessLock";
 import type { Me } from "./sessions";
 import type { Role } from "@/lib/types";
 
 vi.mock("./fallback", () => ({ fallbackAdmins: vi.fn() }));
+vi.mock("./accessLock", () => ({ accessLock: vi.fn() }));
+const setLock = (locked: boolean, ...managers: string[]) => vi.mocked(accessLock).mockReturnValue({ locked, managers: new Set(managers) });
 
 const g = globalThis as unknown as { __accessCopy?: { timer?: ReturnType<typeof setInterval> }; __accessQueue?: Promise<unknown> };
 const reset = () => { clearInterval(g.__accessCopy?.timer); delete g.__accessCopy; delete g.__accessQueue; };
@@ -34,7 +37,7 @@ const ok = (r: Awaited<ReturnType<typeof changeAccess>>): AccessView => {
   return r.lists;
 };
 
-beforeEach(() => { reset(); setFallback(FALLBACK); });
+beforeEach(() => { reset(); setFallback(FALLBACK); setLock(false); });
 afterEach(() => { reset(); vi.restoreAllMocks(); });
 
 describe("changing access", () => {
@@ -400,6 +403,7 @@ describe("the access route", () => {
       history: [],
       managedIn: "cgsone",
       historyUnavailable: true,
+      canChange: true,
     });
   });
 
@@ -419,5 +423,53 @@ describe("the access route", () => {
     cgs.down = false;
     const r = await accessRequest("GET", me(), {}, { cgs, cgsAuth: people() });
     expect((r.body as AccessView).admins.map(p => p.domainId)).toEqual(["AG11111", FALLBACK]);
+  });
+});
+
+describe("locked access (RTM_ACCESS_LOCKED)", () => {
+  const MANAGER = "AG22222";
+
+  it("unlocked: every Admin may add and remove, and is told so", async () => {
+    const cgs = fakeCgsOne({ admins: ["AG11111"] });
+    const deps = { cgs, cgsAuth: people() };
+    expect((await accessRequest("GET", me(), {}, deps)).body).toMatchObject({ canChange: true });
+    const r = await accessRequest("POST", me(), { domainId: "AG33333", role: "senior" }, deps);
+    expect(r).toMatchObject({ status: 200, body: { canChange: true } });
+  });
+
+  it("locked: an Admin not named a manager sees the lists but may not add or remove", async () => {
+    setLock(true, MANAGER);
+    const cgs = fakeCgsOne({ admins: ["AG11111", MANAGER], seniors: ["AG33333"] });
+    const deps = { cgs, cgsAuth: people() };
+    const view = await accessRequest("GET", me(), {}, deps);
+    expect(view).toMatchObject({ status: 200, body: { canChange: false } });
+    expect(await accessRequest("POST", me(), { domainId: "AG33333", role: "admin" }, deps)).toEqual({ status: 403, body: { error: ACCESS_LOCKED_TEXT } });
+    expect(await accessRequest("DELETE", me(), { domainId: "AG33333", role: "senior" }, deps)).toEqual({ status: 403, body: { error: ACCESS_LOCKED_TEXT } });
+    expect(await changeAccess("revoke", "senior", "AG33333", me(), deps)).toEqual({ status: 403, error: ACCESS_LOCKED_TEXT });
+    expect(cgs.log).toHaveLength(0);
+    expect(cgs.stored.senior).toEqual(["AG33333"]);
+  });
+
+  it("locked: a named manager who is an Admin may add and remove", async () => {
+    setLock(true, MANAGER);
+    const cgs = fakeCgsOne({ admins: ["AG11111", MANAGER] });
+    const deps = { cgs, cgsAuth: people() };
+    expect((await accessRequest("GET", me(MANAGER), {}, deps)).body).toMatchObject({ canChange: true });
+    expect(await accessRequest("POST", me(MANAGER), { domainId: "AG33333", role: "senior" }, deps)).toMatchObject({ status: 200, body: { canChange: true } });
+    expect((await accessRequest("DELETE", me(MANAGER), { domainId: "AG33333", role: "senior" }, deps)).status).toBe(200);
+    expect(cgs.log.map(r => r.action)).toEqual(["grant", "revoke"]);
+  });
+
+  it("locked: a named manager who is not an Admin still may not open the screen", async () => {
+    setLock(true, MANAGER);
+    const deps = { cgs: fakeCgsOne({ admins: ["AG11111"] }), cgsAuth: people() };
+    expect(await accessRequest("GET", me(MANAGER, "senior"), {}, deps)).toEqual({ status: 403, body: { error: ROLE_DENIED_TEXT } });
+  });
+
+  it("locked with no managers named: nobody may add or remove", async () => {
+    setLock(true);
+    const deps = { cgs: fakeCgsOne({ admins: ["AG11111"] }), cgsAuth: people() };
+    expect((await accessRequest("GET", me(FALLBACK), {}, deps)).body).toMatchObject({ canChange: false });
+    expect((await accessRequest("POST", me(FALLBACK), { domainId: "AG33333", role: "senior" }, deps)).status).toBe(403);
   });
 });

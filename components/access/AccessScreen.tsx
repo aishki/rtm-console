@@ -1,10 +1,10 @@
 "use client";
 
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import type { AccessView, Person } from "@/lib/server/auth/access";
+import type { AccessPage, Person } from "@/lib/server/auth/access";
 import type { AccessRole } from "@/lib/server/auth/cgsone";
 import { api } from "@/lib/client/api";
-import { HISTORY_UNAVAILABLE, ROLE_LABEL, SETTINGS_NOTE, canRemove, historyLine, nameOrId, whenText } from "@/lib/client/accessText";
+import { HISTORY_UNAVAILABLE, LOCKED_NOTE, ROLE_LABEL, SETTINGS_NOTE, canRemove, historyLine, nameOrId, whenText } from "@/lib/client/accessText";
 import { PurpleButton } from "@/components/ui/buttons";
 import { PageTitle } from "@/components/ui/primitives";
 import { Select, type SelectOption } from "@/components/ui/Select";
@@ -18,7 +18,7 @@ const messageOf = (e: unknown) => (e instanceof Error ? e.message : "That did no
 
 /** Admins only: who holds Admin and Senior Leader access, add and remove them, and the history of changes. */
 export function AccessScreen() {
-  const [view, setView] = useState<AccessView | null>(null);
+  const [view, setView] = useState<AccessPage | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -33,7 +33,7 @@ export function AccessScreen() {
     return () => { live = false; };
   }, []);
 
-  const run = useCallback(async (action: () => Promise<AccessView>): Promise<boolean> => {
+  const run = useCallback(async (action: () => Promise<AccessPage>): Promise<boolean> => {
     setBusy(true); setError(null);
     try { setView(await action()); return true; } catch (e) {
       setError(messageOf(e));
@@ -64,6 +64,8 @@ export function AccessScreen() {
   }
 
   const editable = view.managedIn === "cgsone";
+  // Access locked (RTM_ACCESS_LOCKED) and this Admin is not one of the named managers: the buttons stay, disabled.
+  const locked = editable && !view.canChange;
   const list = (title: string, r: AccessRole, people: Person[]) => (
     <div className="panel overflow-hidden">
       <div className="panel-head"><h2 className="panel-title">{title}</h2><span className="panel-sub">{people.length}</span></div>
@@ -85,7 +87,7 @@ export function AccessScreen() {
                       <PurpleButton compact variant="outline" disabled={busy} onClick={() => setConfirming(null)}>Cancel</PurpleButton>
                     </>
                   ) : (
-                    <PurpleButton compact variant="outline" disabled={busy} onClick={() => { setError(null); setConfirming(key); }} aria-label={`Remove ${nameOrId(p.name, p.domainId)} as ${ROLE_LABEL[r]}`}>Remove</PurpleButton>
+                    <PurpleButton compact variant="outline" disabled={busy || locked} title={locked ? LOCKED_NOTE : undefined} onClick={() => { setError(null); setConfirming(key); }} aria-label={`Remove ${nameOrId(p.name, p.domainId)} as ${ROLE_LABEL[r]}`}>Remove</PurpleButton>
                   )}
                 </span>
               )}
@@ -102,11 +104,12 @@ export function AccessScreen() {
         <PageTitle eyebrow="Admin" title="Access" />
         <div className="flex items-center gap-3">
           <span className="rounded-20 bg-tint px-3 py-1 text-sm font-medium text-purple-900">{editable ? "Managed in CGS One" : "Managed in server settings"}</span>
-          {editable && !adding && <PurpleButton onClick={() => { setError(null); setAdding(true); }}>Add person</PurpleButton>}
+          {editable && !adding && <PurpleButton disabled={locked} title={locked ? LOCKED_NOTE : undefined} onClick={() => { setError(null); setAdding(true); }}>Add person</PurpleButton>}
         </div>
       </div>
       {!editable && <p className="m-0 text-base text-strong">{SETTINGS_NOTE}</p>}
-      {editable && adding && (
+      {locked && <p className="m-0 text-base text-strong">{LOCKED_NOTE}</p>}
+      {editable && !locked && adding && (
         <form onSubmit={e => void add(e)} className="panel flex flex-wrap items-end gap-3 p-4">
           <label className="flex min-w-0 flex-1 basis-40 flex-col gap-1 text-sm text-muted">
             Domain ID
