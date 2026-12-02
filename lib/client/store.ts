@@ -1,68 +1,41 @@
 "use client";
 
 import { create } from "zustand";
-import { mergeAgents } from "@/lib/agentTimes";
 import { alertsFor } from "@/lib/alerts";
-import type { QueueMapRow } from "@/lib/import/queueMap";
 import type { OrgId } from "@/lib/orgs";
-import type { AgentLeads, AgentView, FeedKind, Incident, InitMsg, Instance, NudgeEvent, PeopleDirectory, Queue, QueueCounts, ReplayMeta, Rule, StreamMsg, Role, Team, ToastKind, View } from "@/lib/types";
+import type { FeedKind, FloorChoice, InitMsg, NudgeEvent, PeopleDirectory, StreamMsg, Role, ToastKind, View } from "@/lib/types";
 import { alertWhileHidden, pauseAlerts, syncAlerts } from "./alerts";
 import { devOn } from "./devSettings";
+import { type ConsoleData, emptyData, mergeMsg } from "./merge";
 import { type DeniedKind, deniedOf } from "./signIn";
 
 export interface ToastItem { id: number; kind: ToastKind; title: string; body: string }
 
-interface ConsoleState {
+/** The stream's data (ConsoleData, merged by mergeMsg) plus what the console keeps about the connection and the viewer. */
+interface ConsoleState extends ConsoleData {
   /**
    * connecting: no snapshot yet. unauthorized: nobody is signed in (the browser is on its way to sign-in).
    * no-access / starting: signed in, but not let onto the floor, or the floor is still loading.
    */
   status: "connecting" | "ready" | "unauthorized" | DeniedKind;
   view: View | null;
-  /** Teams in the viewer's span. */
-  org: Team[];
   /** People for the dev "View as" selector; null when roles come from SSO. */
   people: PeopleDirectory | null;
-  t: number;
-  mode: "live" | "replay";
   feed: FeedKind;
   /** Simulator only: the floor carries real team and agent names. */
   realNames: boolean;
   /** The Genesys org on screen; null on the simulator and in a replay. */
   genesysOrg: OrgId | null;
-  canSwitchFeed: boolean;
+  /** The floor this session views, and the person's orgs (their role there; connected: the org has a token). */
+  floor: FloorChoice | null;
+  orgs: InitMsg["orgs"];
+  /** The viewer may open their own simulator and demo floor (real role Admin). */
+  canPrivateFloors: boolean;
   /** Demo floor, presenter only: the name of the agent the cue keys move. */
   cueAgent: string | null;
   canCue: boolean;
   /** The signed-in person (real role), for the header. */
   me: { name: string; domainId: string; role: Role } | null;
-  staleFor: number;
-  /** The agents' clock: time in state is `agentT - stAt`. It stands still while the feed is silent. */
-  agentT: number;
-  /** Agents are the saved roster or still waiting for their first state: Offline may not be. */
-  agentsLoading: boolean;
-  replay: ReplayMeta | null;
-  queue: Queue | null;
-  rules: Rule[];
-  /** The viewer's agents. An agent that did not change keeps the same object from tick to tick. */
-  agents: AgentView[];
-  /** Every queue's call counts. */
-  queues: Record<string, QueueCounts>;
-  /** Queue name to the ids of the viewer's agents in it. Kept from the last tick that carried it. */
-  members: Record<string, number[]>;
-  /** The uploaded queue-to-LOB mapping. Kept from the last tick that carried it. */
-  queueMap: QueueMapRow[];
-  /** Each of the viewer's agents' Team Lead and Manager, by uid. Kept from the last tick that carried it. */
-  leads: Record<string, AgentLeads>;
-  /** Admin only: agents on the floor with no supervisor. Kept from the last tick that carried it. */
-  unsupervised: number;
-  /** Admins: agents whose queues are in more than one LOB. */
-  severalLobs: number;
-  /** Who the console is viewed as, by name; null for Admin and Senior Leader. */
-  viewerName: string | null;
-  incidents: Incident[];
-  /** Scoped ledger, newest first. */
-  ledger: Instance[];
   toasts: ToastItem[];
   nudge: NudgeEvent | null;
   toast(kind: ToastKind, title: string, body: string): void;
@@ -74,6 +47,13 @@ const MAX_TOASTS = 4;
 let toastSeq = 0;
 /** The nudge last shown, so a reconnect does not bring back one that was already closed. */
 let shownNudge = -1;
+/** Alerts are brought in line with the dev switch on the first snapshot after the page loads; a reconnect skips it. */
+let alertsSynced = false;
+/** A sync is under way: another snapshot arriving meanwhile does not start a second. */
+let alertsSyncing = false;
+
+/** Test only: forget that this page has synced alerts. */
+export function resetAlertSyncForTests(): void { alertsSynced = false; alertsSyncing = false; }
 
 /** Run once the tab is on screen: now, or when the person comes back to it. */
 function whenSeen(fn: () => void): void {
@@ -83,8 +63,9 @@ function whenSeen(fn: () => void): void {
 }
 
 export const useConsole = create<ConsoleState>((set, get) => ({
-  status: "connecting", view: null, org: [], people: null, t: 0, mode: "live", feed: "gencloud", realNames: false, genesysOrg: null, canSwitchFeed: false, cueAgent: null, canCue: false, me: null, staleFor: 0, agentT: 0, agentsLoading: false, replay: null,
-  queue: null, rules: [], agents: [], queues: {}, members: {}, leads: {}, unsupervised: 0, severalLobs: 0, viewerName: null, queueMap: [], incidents: [], ledger: [], toasts: [], nudge: null,
+  ...emptyData(),
+  status: "connecting", view: null, people: null, feed: "gencloud", realNames: false, genesysOrg: null, floor: null, orgs: [], canPrivateFloors: false, cueAgent: null, canCue: false, me: null,
+  toasts: [], nudge: null,
   toast(kind, title, body) {
     const id = ++toastSeq;
     set(s => ({ toasts: [...s.toasts, { id, kind, title, body }].slice(-MAX_TOASTS) }));
@@ -95,15 +76,6 @@ export const useConsole = create<ConsoleState>((set, get) => ({
   setNudge(nudge) { set({ nudge }); },
 }));
 
-/** Merge changed and new instances into the newest-first ledger. */
-function mergeLedger(old: Instance[], delta: Instance[]): Instance[] {
-  if (!delta.length) return old;
-  const changed = new Map(delta.map(r => [r.n, r]));
-  const merged = old.map(r => { const c = changed.get(r.n); if (c) changed.delete(r.n); return c ?? r; });
-  const fresh = [...changed.values()].sort((a, b) => b.n - a.n);
-  return fresh.length ? [...fresh, ...merged] : merged;
-}
-
 function apply(msg: StreamMsg) {
   const { toast } = useConsole.getState();
   const init = msg.type === "init" ? (msg as InitMsg) : null;
@@ -112,20 +84,22 @@ function apply(msg: StreamMsg) {
   const nudge = devOn("nudges") ? msg.nudges.filter(e => !init || e.n !== shownNudge).at(-1) : undefined;
   if (nudge) shownNudge = nudge.n;
   useConsole.setState(s => ({
-    status: "ready", t: msg.t, mode: msg.mode, staleFor: msg.staleFor, agentT: msg.agentT, agentsLoading: msg.agentsLoading ?? false, replay: msg.replay, queue: msg.queue,
-    // Left out of a tick means unchanged.
-    rules: msg.rules ?? s.rules, incidents: msg.incidents ?? s.incidents, org: msg.org ?? s.org, queues: msg.queues ?? s.queues,
-    agents: msg.agents ?? mergeAgents(s.agents, msg.agentsChanged),
-    members: msg.members ?? (init ? {} : s.members), leads: msg.leads ?? (init ? {} : s.leads), unsupervised: msg.unsupervised ?? (init || msg.leads ? 0 : s.unsupervised), severalLobs: msg.severalLobs ?? (init || msg.leads ? 0 : s.severalLobs), viewerName: msg.viewerName ?? null, queueMap: msg.queueMap ?? (init ? [] : s.queueMap),
-    ...(init
-      ? { view: init.view, people: init.people, feed: init.feed, realNames: init.realNames, genesysOrg: init.genesysOrg ?? null, canSwitchFeed: init.canSwitchFeed, cueAgent: init.cueAgent ?? null, canCue: init.canCue ?? false, me: init.me, ledger: msg.ledger }
-      : { ledger: mergeLedger(s.ledger, msg.ledger) }),
+    status: "ready", ...mergeMsg(s, msg),
+    ...(init && { view: init.view, people: init.people, feed: init.feed, realNames: init.realNames, genesysOrg: init.genesysOrg ?? null, floor: init.floor ?? null, orgs: init.orgs ?? [], canPrivateFloors: init.canPrivateFloors ?? false, cueAgent: init.cueAgent ?? null, canCue: init.canCue ?? false, me: init.me }),
     ...(nudge ? { nudge } : null),
   }));
   if (devOn("toasts")) for (const t of msg.toasts) toast(t.kind, t.title, t.body);
-  // Every connect brings this browser's push subscription in line with the switch: one left over from a build
-  // without the dev bar (where alerts are always on) would otherwise keep pushing after the switch is off.
-  if (init) void (devOn("desktop") ? syncAlerts() : pauseAlerts()).catch(() => {});
+  // The first snapshot on a page brings this browser's push subscription in line with the switch: one left over from a
+  // build without the dev bar (where alerts are always on) would otherwise keep pushing after the switch is off.
+  // Sign-in and sign-out load the page afresh, so a new person always gets this; reconnects skip it once it worked.
+  // A failed sync (offline, service worker not ready) is tried again on the next snapshot.
+  if (init && !alertsSynced && !alertsSyncing) {
+    alertsSyncing = true;
+    void (devOn("desktop") ? syncAlerts() : pauseAlerts())
+      .then(() => { alertsSynced = true; })
+      .catch(() => {})
+      .finally(() => { alertsSyncing = false; });
+  }
   const role = useConsole.getState().view?.role;
   if (role && !init && devOn("desktop")) alertWhileHidden(alertsFor(role, msg.nudges, msg.toasts));
 }
@@ -155,7 +129,7 @@ export function toSignIn(): void {
 export function denied(kind: DeniedKind): void {
   disconnect();
   useConsole.setState({ status: kind });
-  retry = setTimeout(() => void connect(), kind === "starting" ? STARTING_RETRY_MS : NO_ACCESS_RETRY_MS);
+  retry = setTimeout(() => void connect(), kind === "no-access" ? NO_ACCESS_RETRY_MS : STARTING_RETRY_MS);
 }
 
 /** Open the server stream. The browser reconnects by itself and gets a fresh snapshot each time. */

@@ -5,7 +5,7 @@ import { SESSION_COOKIE, SESSION_MAX_AGE, sessionCookieOptions } from "@/lib/ser
 import { clientIp } from "@/lib/server/auth/limits";
 import { signIn } from "@/lib/server/auth/login";
 import { deny, readJson } from "@/lib/server/guard";
-import { identityFloor } from "@/lib/server/runtime";
+import { orgFloors } from "@/lib/server/runtime";
 import { VIEW_COOKIE, accessLists } from "@/lib/server/session";
 import { store } from "@/lib/server/store";
 
@@ -13,7 +13,7 @@ import { store } from "@/lib/server/store";
 export async function POST(req: Request) {
   const body = await readJson(req);
   const r = await signIn(
-    { cgs: cgsAuth(), floor: identityFloor, lists: accessLists(), store: store() },
+    { cgs: cgsAuth(), floors: orgFloors, lists: accessLists(), store: store() },
     { domainId: body.domainId, password: body.password, next: body.next },
     { ip: clientIp(req), userAgent: req.headers.get("user-agent") ?? "" },
   );

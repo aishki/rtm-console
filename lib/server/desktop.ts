@@ -174,6 +174,20 @@ export function ackNudge(rt: Floor & Pick<Runtime, "engine" | "publish">, domain
   return { nudge: { ...toDesktop(rt, r, domain), already_acked: false } };
 }
 
+/** Every org's open nudges for the agent, merged oldest first. Call-out numbers are unique across org runtimes, so `id` orders them. */
+export function openNudgesAcross(floors: Floor[], domain: string): DesktopNudge[] {
+  return floors.flatMap(rt => openNudges(rt, domain)).sort((a, b) => a.id - b.id);
+}
+
+/** Acknowledge nudge `id` on whichever org's floor holds it. An id no org has for this agent is not found. */
+export function ackNudgeAcross(floors: (Floor & Pick<Runtime, "engine" | "publish">)[], domain: string, id: number, remarks: string | null): AckResult {
+  for (const rt of floors) {
+    const res = ackNudge(rt, domain, id, remarks);
+    if (!("error" in res)) return res;
+  }
+  return { status: 404, error: "No nudge with that id for this agent." };
+}
+
 // ---------- the test list (test key only) ----------
 
 /** Test nudges are numbered from here, well clear of real call-out numbers in a test. */

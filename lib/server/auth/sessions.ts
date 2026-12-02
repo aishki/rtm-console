@@ -1,7 +1,9 @@
 import { createHash, randomBytes } from "node:crypto";
 import type { Role, View } from "@/lib/types";
+import type { OrgId } from "@/lib/orgs";
 import type { Floor } from "@/lib/engine/scope";
-import { identify } from "@/lib/engine/identity";
+import { defaultOrg, identifyAcross, type OrgRole } from "@/lib/engine/identity";
+import { type FloorChoice, resolveFloor } from "@/lib/server/floor";
 import type { SessionRow, Store } from "@/lib/store/store";
 import type { CgsAuth } from "./cgsauth";
 
@@ -11,10 +13,15 @@ export { SESSION_COOKIE, SESSION_MAX_AGE, looksLikeSession } from "./cookie";
 export const RECHECK_MS = 5 * 60_000;
 
 export const STARTING_TEXT = "The console is starting. Try again in a minute.";
+/** Shown when the floor a session views belongs to an org with no Genesys token. */
+export const NOT_CONNECTED_TEXT = "This org is not connected yet.";
 export const NO_ACCESS_TEXT = "You do not have access to this floor.";
 
-/** The signed-in person. `who` is their uid on the floor on screen; null for an Admin or Senior Leader. */
-export interface Me { domainId: string; name: string; role: Role; who: string | null }
+/**
+ * The signed-in person on the floor they are viewing. `org` is that floor's org (null on their own simulator or demo
+ * floor); `role` and `who` are theirs on it (`who`: their uid there; null for an Admin or Senior Leader).
+ */
+export interface Me { domainId: string; name: string; role: Role; who: string | null; org: OrgId | null }
 
 /** Signed in, but not let in: the floor is not loaded yet, or they are not on it. */
 export type Denied = { denied: "starting" | "no-access" };
@@ -46,9 +53,11 @@ export async function recheck(cgs: CgsAuth | null, row: SessionRow, now: Date): 
 
 export interface ResolveDeps {
   cgs: CgsAuth | null;
-  sessions: Pick<Store, "sessionChecked" | "deleteSession">;
-  /** The floor on screen for the whole server, never a session's replay. */
-  floor: Floor | null;
+  sessions: Pick<Store, "sessionChecked" | "deleteSession" | "setSessionFloor">;
+  /** Every connected org's floor (null while it starts), never a session's replay. */
+  floors: { org: OrgId; floor: Floor | null }[];
+  /** Whether this session's own simulator or demo floor is running. */
+  privateExists: (kind: "sim" | "demo") => boolean;
   lists: { admins: Set<string>; seniors: Set<string> };
   /** "View as" is switched on for this server. */
   viewAs: boolean;
@@ -58,11 +67,15 @@ export interface ResolveDeps {
   onEnded?: (endpoints: string[]) => void;
 }
 
+/** A session let in: who they are on the floor they view, that floor, and every org they are on (with their role there). */
+export interface Resolved { me: Me; view: View; floor: FloorChoice; orgs: OrgRole[] }
+
 /**
  * Who a stored session belongs to and what they view, or null when the session has ended (it is then deleted).
- * The role is worked out afresh from the floor; only an Admin may view as someone else.
+ * The orgs and roles are worked out afresh from every org's floor; the role is the one on the floor being viewed.
+ * Only an Admin may view as someone else.
  */
-export async function resolveSession(row: SessionRow, deps: ResolveDeps, now: Date): Promise<{ me: Me; view: View } | Denied | null> {
+export async function resolveSession(row: SessionRow, deps: ResolveDeps, now: Date): Promise<Resolved | Denied | null> {
   if ((await recheck(deps.cgs, row, now)) === "end") {
     const endpoints = await deps.sessions.deleteSession(row.hash);
     deps.onEnded?.(endpoints);
@@ -70,10 +83,21 @@ export async function resolveSession(row: SessionRow, deps: ResolveDeps, now: Da
   }
   if (now.getTime() - row.checkedAt.getTime() >= RECHECK_MS) await deps.sessions.sessionChecked(row.hash, now);
 
-  const id = identify(deps.floor, row.domainId, deps.lists);
-  if (id === "starting") return { denied: "starting" };
-  if (!id) return { denied: "no-access" };
-  const me: Me = { domainId: row.domainId, name: row.name, role: id.role, who: id.who };
+  const orgs = identifyAcross(deps.floors, row.domainId, deps.lists);
+  if (orgs === "starting") return { denied: "starting" };
+  if (!orgs) return { denied: "no-access" };
+  // Their own role: the highest one (Admins and Senior Leaders hold the same role on every org).
+  const real = orgs.find(o => o.org === defaultOrg(orgs))!;
+  const { floor, reset } = resolveFloor(row.floor, orgs, real.role, deps.privateExists);
+  if (reset) {
+    try { await deps.sessions.setSessionFloor(row.hash, null); } catch (e) {
+      console.warn(`Could not clear a session's floor choice: ${e instanceof Error ? e.name : "unknown error"}`);
+    }
+  }
+  const on = orgs.find(o => o.org === floor);
+  const me: Me = on
+    ? { domainId: row.domainId, name: row.name, role: on.role, who: on.who, org: on.org }
+    : { domainId: row.domainId, name: row.name, role: real.role, who: null, org: null };
   const view = me.role === "admin" && deps.viewAs && deps.viewCookie ? deps.viewCookie : { role: me.role, who: me.who };
-  return { me, view };
+  return { me, view, floor, orgs };
 }

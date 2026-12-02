@@ -40,6 +40,7 @@ export interface AppSession {
   created_at: Timestamp;
   domain_id: string;
   expires_at: Timestamp;
+  floor: string | null;
   ip: Generated<string>;
   name: string;
   pwd_changed_at: Timestamp | null;

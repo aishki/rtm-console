@@ -475,14 +475,14 @@ R.demo.use();
 mount(h('div', { style: { background: 'var(--surface-card)' } }, h(R.Navbar, { current: 'console' })));`);
 
 card("ContextBar", "Chrome", 220, "components/chrome/ContextBar.tsx", 0, `
-The strip under the navbar: who the console is being viewed as, what that role can see, the data source, the feed status pill and the shift clock.
+The strip under the navbar: who the console is being viewed as, what that role can see, the floor switcher, the feed status pill and the shift clock.
 
 - It takes no props; everything comes from the console store.
-- The "View as" selectors appear only when the store carries a people directory (a development setting). The Data switch appears for viewers allowed to change the source.
+- The floor switcher lists the viewer's orgs with their role on each ("Not connected" for an org without a Genesys token) and, for Admins, their own simulator and demo floor. Choosing one changes only this person's console. It is hidden when there is only one floor to view.
 - The feed pill is turquoise for the live feed, purple for a simulation or replay, yellow when the feed has gone stale, grey while connecting.
 - This preview runs on a stand-in store with invented sample data; changing "View as" changes the role description.
 `, `
-R.demo.use({ view: { role: 'tl', who: 'Sample, Tessa' }, canSwitchFeed: true });
+R.demo.use({ view: { role: 'tl', who: 'Sample, Tessa' }, floor: 'gbd', canPrivateFloors: true, orgs: [{ org: 'commercial', role: 'admin', connected: true }, { org: 'gbd', role: 'admin', connected: true }, { org: 'specialty', role: 'admin', connected: false }] });
 mount(h('div', { style: { background: 'var(--surface-card)' } }, h(R.ContextBar)));`);
 
 card("NudgePopup", "Chrome", 360, "components/chrome/NudgePopup.tsx", 0, `

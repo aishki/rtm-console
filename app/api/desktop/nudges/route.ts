@@ -1,7 +1,7 @@
-import { BAD_DOMAIN, reply, NO_KEY, fail, openNudges, parseDomain, requestKey, testNudges, tooMany } from "@/lib/server/desktop";
-import { liveRuntime } from "@/lib/server/runtime";
+import { BAD_DOMAIN, reply, NO_KEY, fail, openNudgesAcross, parseDomain, requestKey, testNudges, tooMany } from "@/lib/server/desktop";
+import { runningOrgRuntimes } from "@/lib/server/runtime";
 
-/** The agent's open nudges, oldest first: GET /api/desktop/nudges?usdomain=AH35246. Polled by the agent desktop app. */
+/** The agent's open nudges, oldest first, from every org that is running: GET /api/desktop/nudges?usdomain=AH35246. Polled by the agent desktop app. */
 export async function GET(req: Request) {
   const key = requestKey(req);
   if (!key) return fail(NO_KEY);
@@ -9,5 +9,5 @@ export async function GET(req: Request) {
   if (!domain) return fail(BAD_DOMAIN);
   const slow = tooMany(key, "list", domain);
   if (slow) return slow;
-  return reply(key === "test" ? testNudges(domain) : openNudges(liveRuntime(), domain));
+  return reply(key === "test" ? testNudges(domain) : openNudgesAcross(runningOrgRuntimes(), domain));
 }

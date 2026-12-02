@@ -3,7 +3,7 @@ import { mergeQueueMap, parseQueueMap } from "@/lib/import/queueMap";
 import { queueKey } from "@/lib/queueStats";
 import { actorOf, authorizeFor, deny } from "@/lib/server/guard";
 import { loadQueueMap, saveQueueMap } from "@/lib/server/queueMapStore";
-import { liveRuntime, restartGencloud } from "@/lib/server/runtime";
+import { restartGencloud, runningOrgRuntimes } from "@/lib/server/runtime";
 import type { QueueMapResult } from "@/lib/types";
 import { importErrors, isWorkbook, uploadedFile } from "@/lib/server/upload";
 
@@ -35,7 +35,7 @@ export async function POST(req: Request) {
 
   const mapped = new Set(merged.map(r => queueKey(r.queue)));
   if (mapped.size !== before.size || [...mapped].some(q => !before.has(q))) restartGencloud();
-  const unmappedWatched = liveRuntime().engine.S.org.map(t => t.team).filter(team => !mapped.has(queueKey(team)));
+  const unmappedWatched = [...new Set(runningOrgRuntimes().flatMap(rt => rt.engine.S.org.map(t => t.team)))].filter(team => !mapped.has(queueKey(team)));
   const result: QueueMapResult = {
     queues: merged.length,
     towers: [...new Set(parsed.rows.map(r => r.tower))],

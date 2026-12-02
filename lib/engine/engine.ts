@@ -272,6 +272,8 @@ export function createEngine(hooks: EngineHooks = {}, opts: EngineOptions = {}) 
       Object.assign(S, { t: o.t, mode: o.mode ?? "live", replay: o.replay ?? null, org: [], agents: [], ledger: [], incidents: [], seq: 0, staleFor: 0, agentsLoading: false, queue: null, queues: {}, members: {}, people: {}, floorFired: {}, groupFired: {}, severalLobs: [] });
       placed = { mapRev: -1, rosterRev: -1 };
       S.rev++;
+      // The roster was emptied: open streams must resend teams, agents and queues.
+      S.rosterRev++;
       pending = []; pendingQueue = null; pendingQueues = null; pendingStats = []; beat = false;
       if (!opts.incidents) counter = incidentCounter(undefined, opts.year);
       carried = {}; carriedCalls = {}; firedSaid = "";

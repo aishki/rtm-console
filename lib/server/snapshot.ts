@@ -1,10 +1,13 @@
-import type { Agent, AgentView, InitMsg, TickMsg, View } from "@/lib/types";
+import type { Agent, AgentView, FloorChoice, InitMsg, QueueCounts, Role, TickMsg, View } from "@/lib/types";
+import type { OrgId } from "@/lib/orgs";
+import type { OrgRole } from "@/lib/engine/identity";
 import { toView } from "@/lib/agentTimes";
 import { PERMS, inScope, leadersOf, peopleDirectory, scopeAgents, scopeIncidents, scopeLedger, scopeTeams, unsupervised, viewerName } from "@/lib/engine/scope";
 import { queueMapRev, loadQueueMap } from "./queueMapStore";
 import { SimFeed } from "@/lib/feed/SimFeed";
 import type { Batch, Runtime } from "./runtime";
 import { type Me, canViewAs } from "./session";
+import { agentByUid, changedSince, incidentsByAgent, incidentsPrint, ledgerByAgent } from "./tickShared";
 import { canCue, cueAgentName, isDemoPresenter } from "./demo";
 
 /** What a subscriber already has: the ledger revision, the roster it got members from, and the mapping revision. */
@@ -17,14 +20,18 @@ export const sinceNow = (rt: Runtime): Since => ({ rev: rt.engine.S.rev, rosterR
 export interface Sent {
   /** Each agent's wire form as last sent, by id. */
   agents: Map<number, string>;
-  rules?: string; incidents?: string; org?: string; queues?: string;
+  rules?: string; incidents?: string; org?: string;
+  /** The whole (unscoped) incident list as last seen: while it holds, this connection's incidents cannot have changed. */
+  incidentsPrint?: string;
+  /** Each queue's counts as last sent, as JSON, by queue name. Only kept for roles with the Console tab. */
+  queueKeys?: Map<string, string>;
 }
 export const newSent = (): Sent => ({ agents: new Map() });
 
 interface Wire { view: AgentView; key: string }
 /** Each agent's wire form, worked out once per publish and shared by every subscriber. */
 const wireCache = new WeakMap<Batch, Map<Agent, Wire>>();
-const jsonCache = new WeakMap<Batch, { rules: string; queues: string }>();
+const jsonCache = new WeakMap<Batch, { rules: string; queueJson?: Map<string, { text: string; counts: QueueCounts }> }>();
 
 function wireOf(cache: Map<Agent, Wire>, a: Agent, t: number): Wire {
   let w = cache.get(a);
@@ -71,12 +78,15 @@ export function tickMsg(rt: Runtime, view: View, since: Since | null, batch: Bat
   // On the demo floor the presenter sees the cue agent's nudges, and only the cue agent's call-outs pop up as toasts.
   const presenter = isDemoPresenter(rt, PERMS[view.role]);
   const cued = (agentId: string | null | undefined) => presenter && !!agentId && isDemoPresenter(rt, PERMS[view.role], { agentId });
-  const ledger = scopeLedger(S, view, S.ledger);
-  const agents = scopeAgents(S, view);
+  const reload = !since || since.rosterRev !== S.rosterRev;
+  const isAgent = view.role === "agent";
+  // An agent reads its own row and entries by index on a tick; a snapshot (a fresh batch per connection) looks it up directly rather than index the whole floor.
+  const me = isAgent && view.who ? (since ? agentByUid(S, batch).get(view.who) : S.agents.find(a => a.uid === view.who)) : undefined;
+  const agents = isAgent ? (me ? [me] : []) : scopeAgents(S, view);
   let json = jsonCache.get(batch);
-  if (!json) jsonCache.set(batch, (json = { rules: JSON.stringify(S.rules), queues: JSON.stringify(S.queues ?? {}) }));
+  if (!json) jsonCache.set(batch, (json = { rules: JSON.stringify(S.rules) }));
   /** The value when this subscriber does not have it yet, else undefined. */
-  const ifChanged = <T,>(field: "rules" | "incidents" | "org" | "queues", value: T, text = JSON.stringify(value)): T | undefined => {
+  const ifChanged = <T,>(field: "rules" | "incidents" | "org", value: T, text = JSON.stringify(value)): T | undefined => {
     if (sent && since && sent[field] === text) return undefined;
     if (sent) sent[field] = text;
     return value;
@@ -84,20 +94,50 @@ export function tickMsg(rt: Runtime, view: View, since: Since | null, batch: Bat
   let members: Record<string, number[]> | undefined;
   let leads: TickMsg["leads"];
   let noSupervisor: number | undefined, manyLobs: number | undefined;
-  if (!since || since.rosterRev !== S.rosterRev) {
+  if (reload) {
     const mine = new Set(agents.map(a => a.id));
     members = Object.fromEntries(Object.entries(S.members ?? {}).map(([q, ids]) => [q, ids.filter(id => mine.has(id))]));
     if (PERMS[view.role].mapping) { noSupervisor = unsupervised(S).length; manyLobs = S.severalLobs.length; }
     leads = Object.fromEntries(agents.map(a => { const l = leadersOf(S.people, a.uid); return [a.uid, { tl: l.tl?.name ?? null, mgr: l.mgr?.name ?? null }]; }));
   }
+  // Queue numbers are for the Console tab: other roles never read them. Leaders get them all on a snapshot or a roster reload, then only the queues that changed.
+  let queues: TickMsg["queues"], queuesChanged: TickMsg["queuesChanged"];
+  if (PERMS[view.role].tabs.includes("console")) {
+    if (!sent) queues = S.queues ?? {};
+    else {
+      const queueJson = (json.queueJson ??= new Map(Object.entries(S.queues ?? {}).map(([q, counts]) => [q, { text: JSON.stringify(counts), counts }])));
+      // A queue that left S.queues (the feed replaces the whole set) cannot be signalled by a delta: send everything again.
+      const gone = !!sent.queueKeys && [...sent.queueKeys.keys()].some(q => !queueJson.has(q));
+      if (reload || !sent.queueKeys || gone) {
+        sent.queueKeys = new Map([...queueJson].map(([q, e]) => [q, e.text]));
+        queues = S.queues ?? {};
+      } else {
+        const keys = sent.queueKeys;
+        for (const [q, { text, counts }] of queueJson) {
+          if (keys.get(q) === text) continue;
+          keys.set(q, text);
+          (queuesChanged ??= {})[q] = counts;
+        }
+      }
+    }
+  }
+  // Teams change only with the roster. Incidents are scoped again only when the whole list changed or the roster did (a span can move).
+  const org = sent && since && !reload && sent.org !== undefined ? undefined : ifChanged("org", scopeTeams(S, view));
+  let incidents: TickMsg["incidents"];
+  // A snapshot skips the whole-list fingerprint (it would be rebuilt per connection); the first tick after it re-scopes once.
+  const print = since ? incidentsPrint(S, batch) : undefined;
+  if (!sent || !since || reload || sent.incidentsPrint !== print) incidents = ifChanged("incidents", since && isAgent && view.who ? incidentsByAgent(S, batch).get(view.who) ?? [] : scopeIncidents(S, view, S.incidents));
+  if (sent) sent.incidentsPrint = print;
+  // Only what changed since the subscriber's revision is scoped; a snapshot gets the whole ledger.
+  const ledger = isAgent && since && view.who ? ledgerByAgent(S, batch, since.rev).get(view.who) ?? [] : scopeLedger(S, view, since ? changedSince(S, batch, since.rev) : S.ledger);
   return {
     type: "tick", t: S.t, agentT: S.agentT, mode: S.mode, staleFor: S.staleFor, agentsLoading: S.agentsLoading, replay: S.replay, queue: S.queue,
     rules: ifChanged("rules", S.rules, json.rules),
-    org: ifChanged("org", scopeTeams(S, view)),
-    ...agentDelta(agents, S.agentT, batch, sent, !since || since.rosterRev !== S.rosterRev),
-    incidents: ifChanged("incidents", scopeIncidents(S, view, S.incidents)),
-    ledger: since === null ? ledger : ledger.filter(r => r.rev > since.rev),
-    queues: ifChanged("queues", S.queues ?? {}, json.queues), members, leads, unsupervised: noSupervisor, severalLobs: manyLobs, viewerName: viewerName(view, S),
+    org,
+    ...agentDelta(agents, S.agentT, batch, sent, reload),
+    incidents,
+    ledger,
+    queues, queuesChanged, members, leads, unsupervised: noSupervisor, severalLobs: manyLobs, viewerName: viewerName(view, S),
     queueMap: !since || since.mapRev !== queueMapRev() ? loadQueueMap() : undefined,
     // Call-out toasts go to the leaders whose span they are in; feed notices go to everyone.
     // A replay only announces its own progress.
@@ -117,8 +157,19 @@ export function initIdentity(S: Parameters<typeof peopleDirectory>[0], me: Me, v
   return { me: { name: me.name, domainId: me.domainId, role: me.role }, people: viewAs ? peopleDirectory(S) : null };
 }
 
+/** The floor part of a snapshot. */
+export type FloorInfo = Pick<InitMsg, "floor" | "orgs" | "canPrivateFloors">;
+
+/**
+ * What a connection is told about floors: the one it views, the person's orgs (their role on each, and whether the
+ * org has a Genesys token: `connected`), and whether they may open a private floor (`realRole`: never a "View as" role).
+ */
+export function floorInfo(floor: FloorChoice, orgs: OrgRole[], realRole: Role, connected: OrgId[]): FloorInfo {
+  return { floor, orgs: orgs.map(({ org, role }) => ({ org, role, connected: connected.includes(org) })), canPrivateFloors: realRole === "admin" };
+}
+
 /** The first message on a connection. `sent` starts recording what the connection has from here. */
-export function initMsg(rt: Runtime, view: View, me: Me, sent?: Sent): InitMsg {
+export function initMsg(rt: Runtime, view: View, me: Me, floor: FloorInfo, sent?: Sent): InitMsg {
   const S = rt.engine.S;
   const viewAs = canViewAs(me);
   // A nudge that arrived while the agent's console was closed (they may have come from the desktop alert).
@@ -126,7 +177,7 @@ export function initMsg(rt: Runtime, view: View, me: Me, sent?: Sent): InitMsg {
   return {
     ...tickMsg(rt, view, null, { toasts: [], nudges: waiting ? [waiting] : [] }, sent),
     type: "init", view, ...initIdentity(S, me, viewAs),
-    feed: rt.feed.kind, realNames: usesRealNames(rt), genesysOrg: rt.genesysOrg ?? null, canSwitchFeed: PERMS[view.role].feed,
+    feed: rt.feed.kind, realNames: usesRealNames(rt), genesysOrg: rt.genesysOrg ?? null, ...floor,
     cueAgent: canCue(rt, PERMS[view.role], viewAs) ? cueAgentName(rt) : null,
     canCue: canCue(rt, PERMS[view.role], viewAs),
   };

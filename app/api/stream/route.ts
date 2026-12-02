@@ -1,7 +1,8 @@
 import { resolveView } from "@/lib/engine/scope";
 import { authorize } from "@/lib/server/guard";
-import { onFloorChange } from "@/lib/server/runtime";
-import { initMsg, newSent, sinceNow, tickMsg } from "@/lib/server/snapshot";
+import { onSessionFloorChange } from "@/lib/server/floor";
+import { connectedOrgs } from "@/lib/server/runtime";
+import { floorInfo, initMsg, newSent, sinceNow, tickMsg } from "@/lib/server/snapshot";
 import { endStreamWhen, streamLifetimeMs } from "@/lib/server/streamLife";
 import type { StreamMsg } from "@/lib/types";
 
@@ -10,8 +11,8 @@ export const runtime = "nodejs";
 
 /**
  * Server-sent events: one scoped snapshot on connect, then every engine second a delta with only what changed for
- * this connection. Who the person is and what they view is decided once, at connect, so the stream ends when the live
- * floor changes (an org or data source switch) and after about five minutes; the browser reconnects through
+ * this connection. Who the person is and what they view is decided once, at connect, so the stream ends when this
+ * session chooses another floor (only its own streams) and after about five minutes; the browser reconnects through
  * authorize() again, and a 401/403/503 then reaches the client's sign-in or denied handling.
  */
 export async function GET(req: Request) {
@@ -28,7 +29,7 @@ export async function GET(req: Request) {
       let since = sinceNow(rt);
       // What this connection has, so each tick carries only the agents, incidents and counts that changed.
       const sent = newSent();
-      send(initMsg(rt, view, ctx.me, sent));
+      send(initMsg(rt, view, ctx.me, floorInfo(ctx.floor, ctx.orgs, ctx.me.role, connectedOrgs()), sent));
       const unsubscribe = rt.subscribe(batch => {
         const msg = tickMsg(rt, view, since, batch, sent);
         since = sinceNow(rt);
@@ -36,7 +37,8 @@ export async function GET(req: Request) {
       });
       // Never re-attached to a new floor here: ctx was worked out against the old one, and resolveView would snap a
       // uid it does not know onto someone else. Ending the stream makes the browser reconnect and be identified afresh.
-      const stop = endStreamWhen(() => close(), { lifetimeMs: streamLifetimeMs(), watchFloor: rt.kind === "live" ? onFloorChange : null });
+      // Also during a replay: the role comes from the floor chosen, so a new choice can change it.
+      const stop = endStreamWhen(() => close(), { lifetimeMs: streamLifetimeMs(), watchFloor: fn => onSessionFloorChange(ctx.sid, fn) });
       close = () => {
         stop();
         unsubscribe();

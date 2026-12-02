@@ -54,7 +54,7 @@ npm run dev        # http://localhost:3000
 | `DATABASE_URL` or `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD` | The database, for `postgres` mode and the `db:*` scripts. `DATABASE_URL` wins. The local container's values are in `.env.example`. |
 | `DB_SSLMODE`, `DB_CA_CERT` | TLS to the database. `verify-full` by default; `disable` for the local container. `DB_CA_CERT` adds a certificate authority, such as the RDS bundle. |
 | `DB_MIGRATE_USER`, `DB_MIGRATE_PASSWORD` | The login `npm run db:migrate` uses instead of `DB_USER` (`rtm_migrator` in production, while `DB_USER` is `rtm_app`). Both or neither. The app never uses it. |
-| `NEXT_PUBLIC_FEED=sim` | Start on the floor simulator. Set to a non-"sim" value (e.g., `gencloud`) to start on the Gencloud adapter. An admin can switch between the two while the server runs (see "Switching the data source"). |
+| `NEXT_PUBLIC_FEED` | **No longer used.** The setting is still accepted, but nothing reads it: every org with a token starts at boot, and each person chooses their own floor (see "Choosing a floor"). Remove it from `.env.local`. |
 | `NEXT_PUBLIC_VIEW_AS=1` | Switches on the "View as" role selector, for signed-in Admins only. Without it nobody can view as another role; sign-in works either way. Leave it off in production. |
 | `GENESYS_TOKEN` | Hand-grabbed supervisor bearer token for **Anthem Commercial** from the browser DevTools Network tab (Authorization header of an api.mypurecloud.com request). Short-lived. Seeds Commercial's first start only: a token pasted on `/admin/token` replaces it (see "Refreshing the Genesys token"). `GBD_TOKEN` and `SPECIALTY_TOKEN` do the same for Anthem GBD and Anthem Specialty. |
 | `RTM_ADMIN_SECRET` | Secret for `/admin/token`, at least 16 characters. While unset, the page refuses every request. |
@@ -75,28 +75,29 @@ The brand logo PNGs are in `public/assets/logos/`: `carelon-global-solutions.png
 
 ### What you see in each mode
 
-- **Dev with `NEXT_PUBLIC_FEED=sim`:** 199 simulated agents in 10 teams, starting at 08:15 with 15 minutes of history, random repeat offenders, and one 44-second feed outage four minutes in.
-- **Dev/prod with `NEXT_PUBLIC_FEED=gencloud` and valid `GENESYS_TOKEN`:** live agents and queues from the queue map's queues, or the saved view while no queue map is uploaded (presence/routing state and queue metrics). Bootstrap failure or an expired token keeps the feed silent until a fresh token is pasted on `/admin/token` or the server restarts.
+- **Dev or prod with a Genesys token** (`GENESYS_TOKEN`, `GBD_TOKEN`, `SPECIALTY_TOKEN`, or one pasted on `/admin/token`): every org that has a token starts at boot, one at a time, and shows live agents and queues from the queue map's queues (Commercial falls back to the saved view while no queue map is uploaded). Bootstrap failure or an expired token keeps that org's feed silent until a fresh token is pasted on `/admin/token` or the server restarts.
+- **Local development without Genesys tokens:** no org floor runs, so nobody gets in on a role from the roster. Only a listed Admin (a Domain ID in `RTM_ADMIN_IDS`) can sign in, and then chooses the **Simulator** (or the Demo floor) from the floor switcher: 199 simulated agents in 10 teams, starting at 08:15 with 15 minutes of history, random repeat offenders, and one 44-second feed outage four minutes in. Everyone else is told they were not found at sign-in (404), or that they have no access if their session was already open.
 
 ### The dev bar
 
 In `next dev` a dark strip with a striped edge sits above the navbar. It holds the developer controls, so the context bar under the navbar keeps only what production needs (role, desktop-alert opt-in, feed status, shift clock):
 
 - **View as:** the role and person to view the console as. Only for a signed-in Admin, and only with `NEXT_PUBLIC_VIEW_AS=1`.
-- **Data:** Live Genesys or Simulation (below). Only an Admin can switch it.
+- **Data:** the floor choice (below): an org, the Simulator or the Demo floor. It changes only your own view.
 - **Notifications:** switches that mute floor toasts, the nudge pop-up and desktop alerts in this browser. Toasts from your own clicks still show. The choice is saved in the browser.
 
 Production builds never show the bar, and every notification stays on there. It is marked `TODO(prod)` in `components/chrome/DevBar.tsx` and `lib/client/devSettings.ts` for removal before go-live. That also means a production build has no "View as" strip.
 
-### Switching the data source
+### Choosing a floor
 
-An Admin sees a **Data** switch in the dev bar: **Live Genesys** or **Simulation**. `NEXT_PUBLIC_FEED` only decides which one the server starts on.
+Nobody's console changes because someone else chose a floor. Each session has its own floor, kept with the session (`app_session.floor`); a person's role, numbers and desktop alerts follow it, not a server-wide setting.
 
-- The switch is for everyone: there is one floor, and every open console follows it without reloading. The feed pill says which one is on screen.
-- **The simulation uses real names.** Its floor keeps the simulator's shape (ten teams of 15 to 25 agents) but takes the ten largest teams of the Gencloud roster and the first agents of each. Team leads, managers and LOBs are not in the Gencloud roster, so the sample ones stay. Everything that happens on that floor (states, call-outs, incidents) is invented.
-- The names come from the running Gencloud floor. Each roster Gencloud delivers is also saved (in the database, or `.rtm/roster.json` without one), so the simulation can still use real names when the token has expired. Without either, the sample teams and names are used and the pill reads "Simulation · sample floor". `.rtm/` is gitignored: it holds real people's names.
-- Gencloud keeps running behind a simulation, so its ledger and strikes are there on the way back. A simulation starts fresh every time it is switched on.
-- Desktop alerts follow the floor on screen, so a simulation does raise them. In a production build that means real people can get desktop alerts for invented call-outs while a simulation is on.
+- **The switcher** sits in the context bar, just before the feed pill (and in the dev bar's **Data** radio). It lists the orgs the person is on, with their role on each ("Anthem GBD · US West", Team Lead). It is hidden for someone on one org who is not listed. A person on two orgs with different roles has each floor's own role and scope on that floor, not the highest one everywhere.
+- **Default.** The org where the person's role is highest (Manager, then Team Lead, then Agent; a tie goes to the order Commercial, GBD, Specialty). Listed Admins and Senior Leaders may view every org: their default is their last choice, else Commercial. A stored choice that no longer allows the person (they left that floor) is ignored, not deleted, and returns if they reappear. A replay still wins over the chosen floor until it is exited.
+- **Simulator and Demo floor** are only for a real Admin (the real role, never "View as"). Each is private to the session that started it, saves nothing, keeps its own call-out and incident numbering and never sends desktop alerts. At most 4 private floors run at once, the oldest is stopped first; sign-out, a session's end and choosing an org free them. A private floor that has gone (evicted, or a restart) drops the session back to its default org.
+- **The simulation uses real names.** Its floor keeps the simulator's shape (ten teams of 15 to 25 agents) but takes the ten largest teams of the roster of the org the session was viewing (else its default org) and the first agents of each. Team leads, managers and LOBs are not in the Gencloud roster, so the sample ones stay. Everything that happens on that floor (states, call-outs, incidents) is invented. The roster comes from that org's running floor, or from its saved copy (in the database, or `.rtm/roster.json` without one) when the token has expired; without either the sample teams and names are used and the pill reads "Simulation · sample floor". `.rtm/` is gitignored: it holds real people's names.
+- **Not connected.** An org without a token is never started and costs nothing. Admins and Senior Leaders still see it in the switcher, marked "Not connected", and may choose it (they get the starting page, which is how a missing token shows); the starting and no-access pages carry the switcher too, so they can leave it. Other people only see orgs they were identified on.
+- **Choosing** is `POST /api/floor`; `GET /api/floor` lists what the caller may choose. The caller's stream reconnects onto the new floor; other sessions are untouched. Each choice is audited as `floor.choose`.
 
 ### Sign-in
 
@@ -106,7 +107,7 @@ People sign in on `/` with their Domain ID and their CGS One App password, check
 - **Session.** A signed-in browser holds the cookie `rtm_session`: 32 random bytes, httpOnly, SameSite=Lax, valid for 12 hours from sign-in (fixed, not extended). It is Secure everywhere except development and test, where it is Secure only over HTTPS. The server keeps only its SHA-256, in the `app_session` table. CGSAuth is asked about a session at most every 5 minutes: it ends when the person is no longer active and enabled, their credential is gone, or their password changed after sign-in. If CGSAuth cannot be reached, people already signed in stay in. Every 5 minutes the server also deletes expired sessions and sweeps desktop-alert subscriptions left without a session.
 - **Lockout.** Ten wrong passwords in a row lock the account for 15 minutes, the same rule as the CGS One App. The wrong-password message says so ("After 10 failed attempts your account locks for 15 minutes."). A temporary password must be changed in the CGS One App first.
 - **Rate limits** (in memory, per server): sign-in allows 10 a minute for one IP address and Domain ID together and 20 a minute for one Domain ID from anywhere; the Domain ID check allows 30 a minute for one IP address and Domain ID together and 300 a minute in total. Over the limit the answer is 429. The address is the right-most `X-Forwarded-For` entry, the one our own reverse proxy added.
-- **Roles.** CGSAuth confirms who someone is, not what they may do. The role is worked out from the floor on screen (`identify()` in `lib/engine/identity.ts`): Domain IDs in `RTM_ADMIN_IDS` are Admin and in `RTM_SENIOR_IDS` Senior Leader (the higher role wins if both match); IDs in those lists get their role without being on the floor; otherwise the Domain ID is matched against the floor's Genesys names (`domainIdOf()` in `lib/engine/format.ts` reads the ID from the end of a name such as "Lee, Ann - AG12345"), and someone with direct reports on the floor is a Team Lead, above a Team Lead a Manager, else an Agent. A Domain ID that is not on the floor is turned away at sign-in with the same "We could not find that Domain ID" text, so the screen does not say who works there. Someone already signed in who later loses access sees "You do not have access to this floor." Just after a restart, before the roster loads, the console says it is starting.
+- **Roles.** CGSAuth confirms who someone is, not what they may do. The role is worked out per org (`identify()` and `identifyAcross()` in `lib/engine/identity.ts`) and taken from the floor being viewed: Domain IDs in `RTM_ADMIN_IDS` are Admin and in `RTM_SENIOR_IDS` Senior Leader (the higher role wins if both match); IDs in those lists get their role without being on the floor; otherwise the Domain ID is matched against the floor's Genesys names (`domainIdOf()` in `lib/engine/format.ts` reads the ID from the end of a name such as "Lee, Ann - AG12345"), and someone with direct reports on the floor is a Team Lead, above a Team Lead a Manager, else an Agent. A Domain ID on no list and on no org's floor is turned away at sign-in with the same "We could not find that Domain ID" text, so the screen does not say who works there. Someone already signed in who later loses access sees "You do not have access to this floor." Just after a restart, before the rosters load (or while an org with a token is still loading), the console says it is starting. Known trade-off: a person's membership of an org is matched on the Domain ID at the end of their Genesys display name in that org, so a misnamed account in one org gets its role on that org's floor; renaming needs that org's Genesys admin.
 - **Audit.** Every sign-in attempt is written to CGSAuth's `loginauditlogs` (`success`, `bad_password`, `password_locked`, `rate_limited`; `app: "rtm"`), best effort: a failed write is logged and never blocks sign-in. The console writes only `loginthrottles` and `loginauditlogs` in CGSAuth, and never stores or logs a password. Changes the console audits in PostgreSQL keep the person's Domain ID in `audit_event.actor_domain_id`.
 - **Sign-out** (`POST /api/logout`, always 200) deletes the session, clears the cookie and the "View as" cookie, and deletes that session's desktop-alert subscriptions, so the next person on a shared PC inherits neither.
 - **View as.** Only a signed-in Admin, and only with `NEXT_PUBLIC_VIEW_AS=1`, may view the console as another role or person (`rtm_view` cookie). The Admin's real role decides, so one viewing as a Team Lead can switch back.
@@ -115,23 +116,26 @@ People sign in on `/` with their Domain ID and their CGS One App password, check
 
 ### Genesys orgs
 
-The console watches one Genesys organization at a time, listed in `lib/orgs.ts`: **Anthem Commercial** (Genesys US East, `api.mypurecloud.com`), and **Anthem GBD** and **Anthem Specialty** (Genesys US West, `api.usw2.pure.cloud`). Each has its own token, users and queues.
+The console watches three Genesys organizations, listed in `lib/orgs.ts`: **Anthem Commercial** (Genesys US East, `api.mypurecloud.com`), and **Anthem GBD** and **Anthem Specialty** (Genesys US West, `api.usw2.pure.cloud`). Each has its own token, users and queues.
 
-- An Admin switches the floor between the orgs, and to the simulator, from **Data** in the dev bar. It applies to everyone, and open consoles follow; no restart and no env change.
-- An org's floor keeps running after the switch away, on its own token, so its ledger, strikes and roster are there on the way back. Only the org on screen sends desktop alerts.
+- **Every org with a token runs all the time**, whoever is looking, so its call-outs, strikes and alerts keep going. They start at boot one at a time: the next org starts when the previous one's roster has loaded (or after 3 minutes). An org without a token is not started ("Not connected"). Saving a token on `/admin/token` starts that org at once, with no restart.
+- Desktop alerts (Web Push) come from every running org, to people identified on that org, scoped by their role there. The agent desktop app (`/api/desktop`) answers every org: nudges are collected from all of them, and an acknowledgement finds the call-out by number across orgs.
 - An org watches the queue map's rows whose Org column names it (ignoring case and punctuation); a row with no Org counts for every org. Commercial falls back to the saved view (`RTM_VIEW_CONFIG_ID`) while it has no rows; the other orgs watch nothing until they do.
-- The org on screen is saved (in `genesys_org`, or `.rtm/genesys-org` without a database) and comes back after a restart. Each org's roster is saved separately (in `person`, `queue` and `queue_member`, or `.rtm/roster.json` for Commercial and `.rtm/roster.<org>.json` for the others), so a switch starts from that org's last roster.
-- Switching to an org for the first time starts its feed: queue numbers within seconds, agent states after a few minutes (see the loading indicator).
+- Which org someone views is a per-session choice. With PostgreSQL it is kept across restarts (`app_session.floor`); only a private simulator or demo choice falls back to the default org, because those floors are gone (the old `genesys_org.on_screen` column is unused). Each org's roster is saved separately (in `person`, `queue` and `queue_member`, or `.rtm/roster.json` for Commercial and `.rtm/roster.<org>.json` for the others), so a restart starts from that org's last roster.
+- Admins and Senior Leaders receive desktop alerts from every org: their listed role applies on each floor.
+- An org that has a token but never finishes loading keeps unlisted people who are on no other org at "The console is starting"; re-save its token on `/admin/token` to recover.
+- The private floor cap (4) evicts the oldest private floor across all Admins, not just the caller's.
+- Three feeds at once mean three Genesys request budgets and three engines' CPU. The Genesys limits for three feeds are still to be confirmed (backlog item 1). US West has no saved view, so GBD and Specialty need their own tokens and a queue map.
 
 ### Refreshing the Genesys token
 
 The hand-grabbed token expires after about 8 hours. To replace it without restarting the server, open `/admin/token`; an Admin also gets a **Refresh token** link in the feed pill while Gencloud is not responding. The pill only reports "not responding" once the feed has been silent for longer than the "Gencloud not responding" rule's threshold (30 seconds by default); shorter gaps are normal between the 5-second polls.
 
-- Pick the org (the pill's link picks the org on screen), then paste the admin secret (`RTM_ADMIN_SECRET`) and the new bearer token. A leading `Bearer ` is stripped.
+- Pick the org (it starts as the org you are viewing, else Commercial), then paste the admin secret (`RTM_ADMIN_SECRET`) and the new bearer token. A leading `Bearer ` is stripped.
 - The server checks the token in that org's region: Genesys must accept it, and it must find the org's watched queues and read their statistics. The reply names the user and the Genesys org the token belongs to, so a token pasted under the wrong org shows.
 - An accepted token is saved per org (`.rtm/genesys-token` for Commercial, `.rtm/genesys-token.<org>` for the others; gitignored), outlives a restart, and wins over the org's env variable (`GENESYS_TOKEN`, `GBD_TOKEN`, `SPECIALTY_TOKEN`) from then on.
-- That org's Gencloud feed reconnects with it. The floor, ledger, incidents and strikes are kept: a roster resent mid-shift carries each known agent's strikes and shift counters over.
-- The page is guarded by the secret, not the session, so it still works for an Admin whose session has lapsed or while sign-in is down.
+- That org's Gencloud feed reconnects with it, or starts if it was not running. The floor, ledger, incidents and strikes are kept: a roster resent mid-shift carries each known agent's strikes and shift counters over.
+- The secret gates the save. The proxy still needs a session-shaped cookie to let the request through, but the route reads the session only to default the org, so an Admin whose session has lapsed, or whose org is not connected, can still save.
 
 ## Saving a dashboard snapshot
 
@@ -183,7 +187,7 @@ The mapping is also **the list of queues the live feed watches**. Each mapped qu
                                            └────────── /api/* mutations (PERMS checked) ◄───────────────────────────┘
 ```
 
-- **The engine runs on the server.** One live runtime serves the whole floor. A feed pushes agent states, queue metrics and heartbeats in; the engine owns the shift clock, state timers, strikes, ledger and incidents, and evaluates every rule once a second.
+- **The engine runs on the server.** One runtime per Genesys org runs each floor, and each person's console follows the floor they chose. A feed pushes agent states, queue metrics and heartbeats in; the engine owns the shift clock, state timers, strikes, ledger and incidents, and evaluates every rule once a second.
 - **The browser only renders.** It holds a store fed by the stream and sends mutations to the API. Nothing is computed client-side that affects business state.
 - **Everything is scoped on the server.** Each route resolves the caller's role and span, checks `PERMS`, and only returns data inside that span.
 - **A replay is private to the session that started it.** It gets its own engine, so reviewing a past day never disturbs the live floor. It shares the live rule configuration.
@@ -221,7 +225,7 @@ lib/
   import/floor.ts                 Template contract and validation
   import/xlsx.ts                  Reads uploads, builds the template (exceljs)
   csv/parse.ts, csv/export.ts     CSV import and exports
-  server/runtime.ts               Engine + feed + 1s timer; live and per-session replay registry
+  server/runtime.ts               Engine + feed + 1s timer; org runtimes, and per-session replay, simulator and demo
   server/session.ts               Who is calling (the signed-in session; auth/ holds CGSAuth, sessions and limits)
   server/guard.ts                 authorize() / authorizeFor(flag) used by every route
   server/snapshot.ts              Builds the scoped stream messages
@@ -252,7 +256,6 @@ Implemented in `lib/feed/GencloudFeed.ts`. It establishes a WebSocket connection
 #### Run instructions
 
 1. **Environment:**
-   - `NEXT_PUBLIC_FEED=gencloud` (or any non-"sim" value; dev default is "sim")
    - `NEXT_PUBLIC_VIEW_AS=1` (optional: lets a signed-in Admin use "View as")
    - `GENESYS_TOKEN`: hand-grabbed supervisor bearer token from the browser DevTools Network tab. Grab it from the Authorization header of any api.mypurecloud.com request. Short-lived (typically 8 hours). On bootstrap failure (e.g., expired token), the feed stays silent; paste a fresh token on `/admin/token`.
    - `GENCLOUD_API_BASE`: e.g., `https://api.mypurecloud.com`
@@ -315,7 +318,7 @@ This is the working mapping until WFM agrees the list (data-architecture.md, dec
 Built on `feat/cgsauth-sign-in` (not yet merged or deployed); see [Sign-in](#sign-in) for how it behaves. `readSession()` in `lib/server/session.ts` returns the signed-in person's `Session` (`{ sid, me, view }`), a `Denied` object (signed in but not let onto the floor), or `null`. Everything downstream (`authorize()`, scoping, the stream) depends only on that.
 
 - `lib/server/auth/` holds the CGSAuth client (`cgsauth.ts`), the sign-in flow (`login.ts`), sessions (`sessions.ts`), the rate limits (`limits.ts`) and the cookie rules (`cookie.ts`). Sessions live in `app_session`. Two migrations must run before the deploy: `1794190000000_sign_in` (that table, and `audit_event.actor_domain_id`) and `1794190000001_push_signed_in` (desktop-alert subscriptions now carry `domain_id` and `session_hash`; it deletes the saved ones, so each browser registers again).
-- `who` is the person's uid on the floor on screen. `resolveView()` still snaps an unknown uid onto the first person for a role. An Admin's "View as" can reach that, and so could anyone whose stream outlived a floor change, which is why `/api/stream` ends a stream when the live floor changes and after about five minutes (`lib/server/streamLife.ts`): the browser reconnects and is identified afresh.
+- `who` is the person's uid on the floor being viewed. `resolveView()` still snaps an unknown uid onto the first person for a role. An Admin's "View as" can reach that, and so could anyone whose stream outlived a floor change, which is why `/api/stream` ends a stream when its session's floor changes and after about five minutes (`lib/server/streamLife.ts`): the browser reconnects and is identified afresh.
 - Still to do: CSRF protection beyond SameSite=Lax; a screen to edit the Admin and Senior lists; CGSPH egress to Atlas and the production CGSAuth address; regenerate `lib/db/schema.ts` and run the migrations up, down and up plus the PostgreSQL integration suite on a real database (none ran in development); an end-to-end browser sign-in with a real account.
 
 ### 3. Persistence
@@ -353,11 +356,12 @@ All routes are under `/api`. Errors are `{ "error": string }`. Every route excep
 | `GET /export/snapshot` | roles with the Dashboards tab | | `RTM_dashboard_snapshot_<date>_<time>.html`: the caller's Dashboards screen as one read-only file with working filters (`lib/snapshot/dashboard.ts`) |
 | `GET /import/template` | `replay` | | `RTM_floor_data_template.xlsx` |
 | `POST /import/validate` | `replay`, not on the live Genesys feed | multipart: `file` (.xlsx) | `{ summary, warnings }`, or 400 `{ error, errors[] }` |
-| `POST /feed` | `feed` | `{ source: "gencloud" \| "sim", org? }` | `{ feed, genesysOrg, realNames }`. Switches the floor for everyone; `org` (`commercial`, `gbd`, `specialty`) picks the Genesys org, default the one shown last. |
+| `GET /floor` | signed in | | `{ floor, orgs: [{ org, role, connected }], canPrivateFloors }`: the caller's floor and what they may choose. A session turned away ("starting", no access) gets `floor: null`, `orgs: []`. |
+| `POST /floor` | signed in | `{ floor: "commercial" \| "gbd" \| "specialty" \| "sim" \| "demo" }` | `{ feed, genesysOrg, realNames }`. Changes only the caller's floor and reconnects their stream. An org must be one of the caller's (Admins and Senior Leaders: any); `sim` and `demo` need the real role Admin and start the session's own private floor (at most 4 at once). Audited as `floor.choose`. Replaces `POST /feed`. |
 | `POST /login/check` | anyone (open) | `{ domainId }` | `{ ok: true, domainId, initials }` when the ID would get in. 404 not found (or not on this floor), 429 over the limit, 503 starting or CGSAuth unavailable. |
 | `POST /login` | anyone (open) | `{ domainId, password, next? }` | `{ ok, next }` and the `rtm_session` cookie. 401 wrong password, 403 temporary password, 404 not found, 423 locked, 429 over the limit, 503 starting or CGSAuth unavailable. The texts are in `lib/server/auth/login.ts`. |
 | `POST /logout` | anyone (open) | | `{ ok: true }` always, even with a stale cookie. |
-| `POST /admin/token` | holder of `RTM_ADMIN_SECRET` (no session needed) | `{ secret, token, org? }` | `{ ok, org, who, genesysOrg, queues, forbidden }`. `org` defaults to the org on screen. 401 wrong secret; 400 empty or rejected token, or a token that cannot find the watched queues or read their statistics (another user's saved view, a different org, missing permission); 502 Genesys unreachable. Saves the org's token and reconnects its Gencloud feed. |
+| `POST /admin/token` | holder of `RTM_ADMIN_SECRET` (a session-shaped cookie, not a valid session) | `{ secret, token, org? }` | `{ ok, org, who, genesysOrg, queues, forbidden }`. `org` defaults to the caller's viewed org, else Commercial. The secret gates the save; the proxy still needs a session-shaped cookie. Saving starts that org if it was not running. 401 wrong secret; 400 empty or rejected token, or a token that cannot find the watched queues or read their statistics (another user's saved view, a different org, missing permission); 502 Genesys unreachable. Saves the org's token and reconnects its Gencloud feed. |
 | `POST /replay` | `replay`, not on the live Genesys feed | multipart: `file` (.xlsx template, or .csv with `cols?`, `smap?` JSON strings) | `{ view, replay }`. 400 `{ error, errors[] }`, 413 over 10 MB. |
 | `DELETE /replay` | `replay` | | `{ ok: true }` |
 | `GET /push` | signed in | | `{ key }`, the public key to subscribe with, or `null` when push is not configured |

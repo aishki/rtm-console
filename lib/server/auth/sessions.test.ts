@@ -11,7 +11,7 @@ const associate = { domainId: ID, firstName: "Test", lastName: "Agent" };
 const row = (over: Partial<SessionRow> = {}): SessionRow => ({
   hash: "h1", domainId: ID, name: "Test Agent",
   createdAt: t0, expiresAt: new Date(t0.getTime() + 12 * 3600_000), checkedAt: t0,
-  pwdChangedAt: changedAt, ip: "10.0.0.1", userAgent: "vitest", ...over,
+  pwdChangedAt: changedAt, ip: "10.0.0.1", userAgent: "vitest", floor: null, ...over,
 });
 const cgsWith = (passwordChangedAt: Date | null = changedAt, active = true) =>
   fakeCgsAuth({
@@ -96,19 +96,29 @@ describe("resolveSession", () => {
     people: {},
   };
   const lists = { admins: new Set(["AG99999"]), seniors: new Set<string>() };
-  const deps = (over: Partial<Parameters<typeof resolveSession>[1]> = {}) => {
-    const sessions = { sessionChecked: vi.fn(async () => {}), deleteSession: vi.fn(async () => [] as string[]) };
-    return { cgs: cgsWith(), sessions, floor, lists, viewAs: true, viewCookie: null, ...over };
-  };
+  const ann = [{ org: "commercial" as const, role: "agent" as const, who: "u-ann" }];
+  const allOrgs = (role: "admin" | "senior") => (["commercial", "gbd", "specialty"] as const).map(org => ({ org, role, who: null }));
+  const sessionsWith = (setSessionFloor: () => Promise<void> = async () => {}, deleted: string[] = []) => ({
+    sessionChecked: vi.fn(async () => {}),
+    deleteSession: vi.fn(async () => deleted),
+    setSessionFloor: vi.fn(setSessionFloor),
+  });
+  const deps = (over: Partial<Parameters<typeof resolveSession>[1]> = {}) => ({
+    cgs: cgsWith(), sessions: sessionsWith(), floors: [{ org: "commercial" as const, floor }], privateExists: () => false,
+    lists, viewAs: true, viewCookie: null, ...over,
+  });
 
   it("names the person from the floor and views as themselves", async () => {
     const d = deps();
     const r = await resolveSession(row(), d, t0);
     expect(r).toEqual({
-      me: { domainId: ID, name: "Test Agent", role: "agent", who: "u-ann" },
+      me: { domainId: ID, name: "Test Agent", role: "agent", who: "u-ann", org: "commercial" },
       view: { role: "agent", who: "u-ann" },
+      floor: "commercial",
+      orgs: ann,
     });
     expect(d.sessions.sessionChecked).not.toHaveBeenCalled();
+    expect(d.sessions.setSessionFloor).not.toHaveBeenCalled();
   });
   it("marks the session checked once the interval has passed", async () => {
     const d = deps();
@@ -132,23 +142,28 @@ describe("resolveSession", () => {
   });
   it("hands the push endpoints of an ended session to onEnded", async () => {
     const onEnded = vi.fn();
-    const sessions = { sessionChecked: vi.fn(async () => {}), deleteSession: vi.fn(async () => ["https://fcm.googleapis.com/x"]) };
-    const d = deps({ cgs: cgsWith(changedAt, false), onEnded, sessions });
+    const d = deps({ cgs: cgsWith(changedAt, false), onEnded, sessions: sessionsWith(undefined, ["https://fcm.googleapis.com/x"]) });
     expect(await resolveSession(row(), d, due)).toBeNull();
     expect(onEnded).toHaveBeenCalledWith(["https://fcm.googleapis.com/x"]);
   });
   it("is starting while the floor is empty", async () => {
-    expect(await resolveSession(row(), deps({ floor: null }), t0)).toEqual({ denied: "starting" });
+    expect(await resolveSession(row(), deps({ floors: [{ org: "commercial", floor: null }] }), t0)).toEqual({ denied: "starting" });
   });
   it("has no access when the Domain ID is not on the floor", async () => {
     const d = deps();
     expect(await resolveSession(row({ domainId: "AG54321" }), d, t0)).toEqual({ denied: "no-access" });
     expect(d.sessions.deleteSession).not.toHaveBeenCalled();
   });
+  it("has no access when no org is connected and the Domain ID is not listed", async () => {
+    expect(await resolveSession(row(), deps({ floors: [] }), t0)).toEqual({ denied: "no-access" });
+  });
   it("lets an Admin view as someone else when View as is on", async () => {
     const view = { role: "tl" as const, who: "u-tl" };
-    const r = await resolveSession(row({ domainId: "AG99999" }), deps({ floor: null, viewCookie: view }), t0);
-    expect(r).toEqual({ me: { domainId: "AG99999", name: "Test Agent", role: "admin", who: null }, view });
+    const r = await resolveSession(row({ domainId: "AG99999" }), deps({ floors: [], viewCookie: view }), t0);
+    expect(r).toEqual({
+      me: { domainId: "AG99999", name: "Test Agent", role: "admin", who: null, org: "commercial" },
+      view, floor: "commercial", orgs: allOrgs("admin"),
+    });
   });
   it("ignores the view cookie when View as is off", async () => {
     const r = await resolveSession(row({ domainId: "AG99999" }), deps({ viewAs: false, viewCookie: { role: "tl", who: "u-tl" } }), t0);
@@ -157,5 +172,78 @@ describe("resolveSession", () => {
   it("ignores the view cookie for anyone but an Admin", async () => {
     const r = await resolveSession(row(), deps({ viewCookie: { role: "admin", who: null } }), t0);
     expect(r && "view" in r && r.view).toEqual({ role: "agent", who: "u-ann" });
+  });
+
+  describe("the floor being viewed", () => {
+    // AG12345 is a Team Lead on GBD and an agent on Specialty.
+    const tlFloor: Floor = {
+      org: [],
+      agents: [{ id: 0, uid: "g-ag", name: "Lee, Al - AG10001" } as Floor["agents"][number]],
+      people: { "g-ag": { name: "Lee, Al - AG10001", supervisor: "g-tl" }, "g-tl": { name: "Agent, Ann - AG12345", supervisor: null } },
+    };
+    const agentFloor: Floor = {
+      org: [],
+      agents: [{ id: 0, uid: "s-ag", name: "Agent, Ann - AG12345" } as Floor["agents"][number]],
+      people: { "s-ag": { name: "Agent, Ann - AG12345", supervisor: "s-tl" }, "s-tl": { name: "Kim, Di - AG60006", supervisor: null } },
+    };
+    const floors = [{ org: "gbd" as const, floor: tlFloor }, { org: "specialty" as const, floor: agentFloor }];
+    const both = [{ org: "gbd", role: "tl", who: "g-tl" }, { org: "specialty", role: "agent", who: "s-ag" }];
+
+    it("role follows the floor being viewed", async () => {
+      const r = await resolveSession(row({ floor: "specialty" }), deps({ floors }), t0);
+      expect(r).toEqual({
+        me: { domainId: ID, name: "Test Agent", role: "agent", who: "s-ag", org: "specialty" },
+        view: { role: "agent", who: "s-ag" },
+        floor: "specialty",
+        orgs: both,
+      });
+      const tl = await resolveSession(row({ floor: "gbd" }), deps({ floors }), t0);
+      expect(tl && "me" in tl && tl.me).toEqual({ domainId: ID, name: "Test Agent", role: "tl", who: "g-tl", org: "gbd" });
+    });
+    it("opens on the highest role when nothing is chosen", async () => {
+      const r = await resolveSession(row(), deps({ floors }), t0);
+      expect(r && "floor" in r && r.floor).toBe("gbd");
+    });
+    it("falls back to the default org for an org they left, and keeps the choice", async () => {
+      const d = deps({ floors });
+      const r = await resolveSession(row({ floor: "commercial" }), d, t0);
+      expect(r && "me" in r && r.me).toMatchObject({ role: "tl", org: "gbd" });
+      expect(r && "floor" in r && r.floor).toBe("gbd");
+      expect(d.sessions.setSessionFloor).not.toHaveBeenCalled();
+    });
+    it("a listed admin with no floors opens on commercial, on all three orgs", async () => {
+      const r = await resolveSession(row({ domainId: "AG99999" }), deps({ floors: [] }), t0);
+      expect(r).toMatchObject({ floor: "commercial", orgs: allOrgs("admin") });
+    });
+    it("an Admin's simulator: the listed role, no person, no org", async () => {
+      const d = deps({ privateExists: k => k === "sim" });
+      const r = await resolveSession(row({ domainId: "AG99999", floor: "sim" }), d, t0);
+      expect(r).toEqual({
+        me: { domainId: "AG99999", name: "Test Agent", role: "admin", who: null, org: null },
+        view: { role: "admin", who: null }, floor: "sim", orgs: allOrgs("admin"),
+      });
+      expect(d.sessions.setSessionFloor).not.toHaveBeenCalled();
+    });
+    it("a private floor that is gone falls back to the default org and resets the choice", async () => {
+      const d = deps();
+      const r = await resolveSession(row({ domainId: "AG99999", floor: "demo" }), d, t0);
+      expect(r && "floor" in r && r.floor).toBe("commercial");
+      expect(d.sessions.setSessionFloor).toHaveBeenCalledWith("h1", null);
+    });
+    it("a failed reset is logged, naming no one, and does not deny the request", async () => {
+      const sessions = sessionsWith(async () => { throw new Error("database is down"); });
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      const r = await resolveSession(row({ domainId: "AG99999", floor: "sim" }), deps({ sessions }), t0);
+      expect(r && "floor" in r && r.floor).toBe("commercial");
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(String(warn.mock.calls[0][0])).not.toContain("AG99999");
+      warn.mockRestore();
+    });
+    it("never keeps sim for someone who is not an Admin", async () => {
+      const d = deps({ floors, privateExists: () => true });
+      const r = await resolveSession(row({ floor: "sim" }), d, t0);
+      expect(r && "floor" in r && r.floor).toBe("gbd");
+      expect(d.sessions.setSessionFloor).toHaveBeenCalledWith("h1", null);
+    });
   });
 });
