@@ -287,7 +287,8 @@ export function createEngine(hooks: EngineHooks = {}, opts: EngineOptions = {}) 
     restore(saved: SavedFloor, today: string) {
       S.ledger = saved.ledger.map(r => ({ ...r, rev: ++S.rev }));
       S.incidents = saved.incidents.map(i => ({ ...i }));
-      S.seq = Math.max(S.seq, ...S.ledger.map(r => r.n));
+      // A loop, not Math.max(...ledger): a long ledger passes V8's argument limit and throws RangeError.
+      for (const r of S.ledger) if (r.n > S.seq) S.seq = r.n;
       if (saved.date !== today) return;
       carried = saved.strikes;
       carriedCalls = saved.calls ?? {};

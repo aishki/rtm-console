@@ -149,6 +149,15 @@ describe("carrying on after a restart", () => {
     expect(log.fired[0].rec).toMatchObject({ n: 13, strikes: 3, stage: "ops" });
   });
 
+  it("carries on from a saved ledger too long to spread into one call", () => {
+    // A real floor's saved call-outs ran past V8's argument limit: Math.max(...ledger) threw RangeError and the floor never started from them.
+    const ledger = Array.from({ length: 200_000 }, (_, i) => callout(200_000 - i));
+    const { e, log, episode } = setup({ saved: { ...SAVED, ledger } });
+    expect(e.S.ledger).toHaveLength(200_000);
+    episode("u-amara", "acw", 120);
+    expect(log.fired[0].rec.n).toBe(200_001);
+  });
+
   it("brings back today's calls, transfers, short calls and AHT as the roster brings each agent", () => {
     const calls = { "u-amara": { calls: 14, transfers: 2, shortCalls: 1, aht: 380 }, "u-joshua": { calls: 3, transfers: 0, shortCalls: 0, aht: null } };
     const { e, episode } = setup({ saved: { ...SAVED, calls } });
