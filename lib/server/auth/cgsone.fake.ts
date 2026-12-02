@@ -1,26 +1,35 @@
 import { normalizeDomainId } from "./domainId";
-import { AccessLogError, LOG_APP, normaliseMembers, spellingsOf, type AccessRole, type CgsOne, type GrantRow } from "./cgsone";
+import {
+  AccessApplyError, AccessLogError, GROUP, LOG_APP, checkChange, checkLimit, normaliseMembers, roleOfGroup, spellingsOf,
+  type AccessRole, type CgsOne, type GrantRow,
+} from "./cgsone";
+
+/** A role-grant row as stored: `role` is the group name ("rtmadmins"), as cgsone and the real client write it. */
+export interface FakeLogRow { app: string; action: "grant" | "revoke"; role: string; targetDomainId: string; approvedBy: string; approvedAt: Date }
 
 export interface FakeOneSeed {
   /** Stored as given, so tests can seed other apps' spellings (lower case, spaces, junk). */
   admins?: unknown[];
   seniors?: unknown[];
-  log?: (GrantRow & { app?: string })[];
+  /** Stored as given (group names, other apps' rows); `app` defaults to RTM's. */
+  log?: (Omit<FakeLogRow, "app"> & { app?: string })[];
 }
 
 export type FakeCgsOne = CgsOne & {
   stored: Record<AccessRole, unknown[]>;
-  log: (GrantRow & { app: string })[];
+  log: FakeLogRow[];
   /** Make the log write fail, as when rolegrantlogs is unwritable. */
   logFails: boolean;
+  /** Make the membership write fail after its log row, as when customgroups is unwritable. */
+  writeFails: boolean;
   /** Make every call fail, as when CGSONE is unreachable. */
   down: boolean;
 };
 
-/** An in-memory CGSONE for tests. Mirrors the real one's log-first order and spelling handling. */
+/** An in-memory CGSONE for tests. Mirrors the real one's checks, log-first order, group names in the log and spelling handling. */
 export function fakeCgsOne(seed: FakeOneSeed = {}): FakeCgsOne {
   const stored: Record<AccessRole, unknown[]> = { admin: [...(seed.admins ?? [])], senior: [...(seed.seniors ?? [])] };
-  const log = (seed.log ?? []).map(r => ({ ...r, app: r.app ?? LOG_APP }));
+  const log: FakeLogRow[] = (seed.log ?? []).map(r => ({ ...r, app: r.app ?? LOG_APP }));
   const check = () => { if (fake.down) throw new Error("CGSONE is down"); };
   const need = (raw: string) => {
     const id = normalizeDomainId(raw);
@@ -29,13 +38,18 @@ export function fakeCgsOne(seed: FakeOneSeed = {}): FakeCgsOne {
   };
   const record = (action: "grant" | "revoke", role: AccessRole, targetDomainId: string, approvedBy: string) => {
     if (fake.logFails) throw new AccessLogError(new Error("log write failed"));
-    log.push({ app: LOG_APP, action, role, targetDomainId, approvedBy, approvedAt: new Date() });
+    log.push({ app: LOG_APP, action, role: GROUP[role], targetDomainId, approvedBy, approvedAt: new Date() });
+  };
+  const apply = (write: () => void) => {
+    if (fake.writeFails) throw new AccessApplyError(new Error("membership write failed"));
+    write();
   };
 
   const fake: FakeCgsOne = {
     stored,
     log,
     logFails: false,
+    writeFails: false,
     down: false,
     async members() {
       check();
@@ -43,30 +57,38 @@ export function fakeCgsOne(seed: FakeOneSeed = {}): FakeCgsOne {
     },
     async grant(role, raw, by) {
       check();
+      const approver = checkChange(role, by);
       const id = need(raw);
       if (normaliseMembers(stored[role]).includes(id)) return "already";
-      record("grant", role, id, by);
-      stored[role].push(id);
+      record("grant", role, id, approver);
+      apply(() => { stored[role].push(id); });
       return "granted";
     },
     async revoke(role, raw, by) {
       check();
+      const approver = checkChange(role, by);
       const id = need(raw);
       const spellings = spellingsOf(stored[role], id);
       if (spellings.length === 0) return "absent";
-      record("revoke", role, id, by);
-      stored[role] = stored[role].filter(m => !spellings.includes(m as string));
+      record("revoke", role, id, approver);
+      apply(() => { stored[role] = stored[role].filter(m => !spellings.includes(m as string)); });
       return "revoked";
     },
     async history(limit) {
       check();
-      // Newest first; rows written in the same millisecond keep later-written first.
-      return log
+      const n = checkLimit(limit);
+      // Newest first; rows written in the same millisecond keep later-written first. Other groups' rows are skipped, as in the real one.
+      const rows: GrantRow[] = [];
+      for (const { r } of log
         .map((r, i) => ({ r, i }))
         .filter(({ r }) => r.app === LOG_APP)
-        .sort((a, b) => b.r.approvedAt.getTime() - a.r.approvedAt.getTime() || b.i - a.i)
-        .slice(0, limit)
-        .map(({ r }) => ({ action: r.action, role: r.role, targetDomainId: r.targetDomainId, approvedBy: r.approvedBy, approvedAt: r.approvedAt }));
+        .sort((a, b) => b.r.approvedAt.getTime() - a.r.approvedAt.getTime() || b.i - a.i)) {
+        const role = roleOfGroup(r.role);
+        if (!role) continue;
+        rows.push({ action: r.action, role, targetDomainId: r.targetDomainId, approvedBy: r.approvedBy, approvedAt: r.approvedAt });
+        if (rows.length === n) break;
+      }
+      return rows;
     },
   };
   return fake;

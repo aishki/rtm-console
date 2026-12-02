@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { AccessLogError, GROUP, normaliseMembers } from "./cgsone";
+import { AccessApplyError, AccessLogError, GROUP, normaliseMembers, type AccessRole } from "./cgsone";
 import { fakeCgsOne } from "./cgsone.fake";
 
 describe("CGSONE access", () => {
@@ -35,7 +35,7 @@ describe("CGSONE access", () => {
 
   it("history is RTM's rows only, newest first, within the limit", async () => {
     const t = (n: number) => new Date(2026, 0, 1, 0, n);
-    const row = { action: "grant" as const, role: "admin" as const, approvedBy: "AG99999" };
+    const row = { action: "grant" as const, role: "rtmadmins", approvedBy: "AG99999" };
     const one = fakeCgsOne({
       log: [
         { ...row, targetDomainId: "AG00001", approvedAt: t(1) },
@@ -55,5 +55,37 @@ describe("CGSONE access", () => {
     one.down = true;
     await expect(one.members()).rejects.toThrow();
     await expect(one.history(5)).rejects.toThrow();
+  });
+
+  it("logs the group name, as cgsone does, and history maps it back to the role", async () => {
+    const one = fakeCgsOne({
+      log: [{ action: "grant", role: "ciapadmins", targetDomainId: "AG00009", approvedBy: "AG99999", approvedAt: new Date(2026, 0, 1) }],
+    });
+    await one.grant("admin", "AG12345", "ag99999");
+    await one.grant("senior", "AG12346", "AG99999");
+    expect(one.log.slice(1).map(r => r.role)).toEqual(["rtmadmins", "rtmseniors"]);
+    expect(one.log[1].approvedBy).toBe("AG99999");
+    const rows = await one.history(10);
+    expect(rows.map(r => [r.targetDomainId, r.role])).toEqual([["AG12346", "senior"], ["AG12345", "admin"]]);
+  });
+
+  it("refuses an unknown role, an invalid approver and a non-finite history limit", async () => {
+    const one = fakeCgsOne();
+    await expect(one.grant("boss" as AccessRole, "AG12345", "AG99999")).rejects.toThrow();
+    await expect(one.grant("toString" as AccessRole, "AG12345", "AG99999")).rejects.toThrow();
+    await expect(one.grant("admin", "AG12345", "nobody")).rejects.toThrow();
+    await expect(one.revoke("admin", "AG12345", "")).rejects.toThrow();
+    await expect(one.history(Number.NaN)).rejects.toThrow();
+    await expect(one.history(Number.POSITIVE_INFINITY)).rejects.toThrow();
+    expect(one.log).toHaveLength(0);
+  });
+
+  it("a membership write that fails after its log row throws AccessApplyError and changes nothing", async () => {
+    const one = fakeCgsOne({ admins: ["AG11111"] });
+    one.writeFails = true;
+    await expect(one.grant("admin", "AG12345", "AG99999")).rejects.toBeInstanceOf(AccessApplyError);
+    await expect(one.revoke("admin", "AG11111", "AG99999")).rejects.toBeInstanceOf(AccessApplyError);
+    expect(one.log).toHaveLength(2);
+    expect(await one.members()).toEqual({ admins: ["AG11111"], seniors: [] });
   });
 });

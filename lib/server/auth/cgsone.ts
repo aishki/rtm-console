@@ -14,9 +14,9 @@ export interface GrantRow { action: "grant" | "revoke"; role: AccessRole; target
 export interface CgsOne {
   /** Normalised Domain IDs in each group. A missing group has no members. */
   members(): Promise<{ admins: string[]; seniors: string[] }>;
-  /** Logs first, then adds. "already" when the Domain ID is a member. */
+  /** Logs first, then adds. "already" when the Domain ID is a member. Throws AccessLogError (nothing changed) or AccessApplyError (logged, not applied). */
   grant(role: AccessRole, domainId: string, by: string): Promise<"granted" | "already">;
-  /** Logs first, then removes every spelling. "absent" when it was not a member. */
+  /** Logs first, then removes every spelling. "absent" when it was not a member. Throws as grant does. */
   revoke(role: AccessRole, domainId: string, by: string): Promise<"revoked" | "absent">;
   /** RTM's rows only, newest first. */
   history(limit: number): Promise<GrantRow[]>;
@@ -29,6 +29,32 @@ export class AccessLogError extends Error {
     this.name = "AccessLogError";
   }
 }
+
+/** The change was logged, but writing the membership then failed, so it was not applied. */
+export class AccessApplyError extends Error {
+  constructor(cause?: unknown) {
+    super("access membership write failed after its log row", { cause });
+    this.name = "AccessApplyError";
+  }
+}
+
+/** Runtime checks behind the types: a known role (own key, not an inherited one) and a valid approver. Returns the approver normalised. */
+export function checkChange(role: AccessRole, by: string): string {
+  if (typeof role !== "string" || !Object.hasOwn(GROUP, role)) throw new Error("unknown access role");
+  const approver = normalizeDomainId(by);
+  if (!approver) throw new Error("invalid approver Domain ID");
+  return approver;
+}
+
+/** A history page size: a finite number, at least 1. */
+export function checkLimit(limit: number): number {
+  if (typeof limit !== "number" || !Number.isFinite(limit)) throw new Error("history limit must be a finite number");
+  return Math.max(1, Math.floor(limit));
+}
+
+/** The role a logged group name stands for, or null for another app's group. */
+export const roleOfGroup = (group: unknown): AccessRole | null =>
+  (Object.keys(GROUP) as AccessRole[]).find(r => GROUP[r] === group) ?? null;
 
 export const LOG_APP = "RTM";
 const COLLECTIONS = { groups: "customgroups", log: "rolegrantlogs" } as const;
@@ -83,10 +109,11 @@ class MongoCgsOne implements CgsOne {
   }
 
   async grant(role: AccessRole, raw: string, by: string): Promise<"granted" | "already"> {
+    const approver = checkChange(role, by);
     const id = normalizeDomainId(raw);
     if (!id) throw invalid();
     if (normaliseMembers(await this.stored(role)).includes(id)) return "already";
-    await this.log("grant", role, id, by);
+    await this.log("grant", role, id, approver);
     const add = () => this.col(COLLECTIONS.groups).updateOne(
       { name: { $eq: GROUP[role] } },
       { $addToSet: { members: id }, $setOnInsert: { createdAt: new Date() }, $set: { updatedAt: new Date() } },
@@ -94,37 +121,47 @@ class MongoCgsOne implements CgsOne {
     );
     let res;
     try {
-      res = await add();
+      try {
+        res = await add();
+      } catch (e) {
+        // Two first grants raced to create the group: the other one won, so add to theirs.
+        if (e instanceof MongoServerError && e.code === DUPLICATE_KEY) res = await add();
+        else throw e;
+      }
     } catch (e) {
-      // Two first grants raced to create the group: the other one won, so add to theirs.
-      if (e instanceof MongoServerError && e.code === DUPLICATE_KEY) res = await add();
-      else throw e;
+      throw new AccessApplyError(e);
     }
     return res.modifiedCount === 0 && res.upsertedCount === 0 ? "already" : "granted";
   }
 
   async revoke(role: AccessRole, raw: string, by: string): Promise<"revoked" | "absent"> {
+    const approver = checkChange(role, by);
     const id = normalizeDomainId(raw);
     if (!id) throw invalid();
     const spellings = spellingsOf(await this.stored(role), id);
     if (spellings.length === 0) return "absent";
-    await this.log("revoke", role, id, by);
-    await this.col(COLLECTIONS.groups).updateOne(
-      { name: { $eq: GROUP[role] } },
-      { $pull: { members: { $in: spellings } } as Document, $set: { updatedAt: new Date() } },
-    );
+    await this.log("revoke", role, id, approver);
+    try {
+      await this.col(COLLECTIONS.groups).updateOne(
+        { name: { $eq: GROUP[role] } },
+        { $pull: { members: { $in: spellings } } as Document, $set: { updatedAt: new Date() } },
+      );
+    } catch (e) {
+      throw new AccessApplyError(e);
+    }
     return "revoked";
   }
 
   async history(limit: number) {
+    const n = checkLimit(limit);
     const docs = await this.col(COLLECTIONS.log)
       .find({ app: { $eq: LOG_APP } }, { projection: { _id: 0, action: 1, role: 1, targetDomainId: 1, approvedBy: 1, approvedAt: 1 } })
       .sort({ approvedAt: -1 })
-      .limit(Math.max(1, Math.floor(limit)))
+      .limit(n)
       .toArray();
     const rows: GrantRow[] = [];
     for (const d of docs) {
-      const role = (Object.keys(GROUP) as AccessRole[]).find(r => GROUP[r] === d.role);
+      const role = roleOfGroup(d.role);
       if (!role || (d.action !== "grant" && d.action !== "revoke") || !(d.approvedAt instanceof Date)) continue;
       rows.push({ action: d.action, role, targetDomainId: String(d.targetDomainId ?? ""), approvedBy: String(d.approvedBy ?? ""), approvedAt: d.approvedAt });
     }
