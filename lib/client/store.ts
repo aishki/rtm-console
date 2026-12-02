@@ -5,15 +5,19 @@ import { mergeAgents } from "@/lib/agentTimes";
 import { alertsFor } from "@/lib/alerts";
 import type { QueueMapRow } from "@/lib/import/queueMap";
 import type { OrgId } from "@/lib/orgs";
-import type { AgentLeads, AgentView, FeedKind, Incident, InitMsg, Instance, NudgeEvent, PeopleDirectory, Queue, QueueCounts, ReplayMeta, Rule, StreamMsg, Team, ToastKind, View } from "@/lib/types";
+import type { AgentLeads, AgentView, FeedKind, Incident, InitMsg, Instance, NudgeEvent, PeopleDirectory, Queue, QueueCounts, ReplayMeta, Rule, StreamMsg, Role, Team, ToastKind, View } from "@/lib/types";
 import { alertWhileHidden, pauseAlerts, syncAlerts } from "./alerts";
 import { devOn } from "./devSettings";
+import { type DeniedKind, deniedOf } from "./signIn";
 
 export interface ToastItem { id: number; kind: ToastKind; title: string; body: string }
 
 interface ConsoleState {
-  /** connecting: no snapshot yet. unauthorized: nobody is signed in. */
-  status: "connecting" | "ready" | "unauthorized";
+  /**
+   * connecting: no snapshot yet. unauthorized: nobody is signed in (the browser is on its way to sign-in).
+   * no-access / starting: signed in, but not let onto the floor, or the floor is still loading.
+   */
+  status: "connecting" | "ready" | "unauthorized" | DeniedKind;
   view: View | null;
   /** Teams in the viewer's span. */
   org: Team[];
@@ -30,6 +34,8 @@ interface ConsoleState {
   /** Demo floor, presenter only: the name of the agent the cue keys move. */
   cueAgent: string | null;
   canCue: boolean;
+  /** The signed-in person (real role), for the header. */
+  me: { name: string; domainId: string; role: Role } | null;
   staleFor: number;
   /** The agents' clock: time in state is `agentT - stAt`. It stands still while the feed is silent. */
   agentT: number;
@@ -77,7 +83,7 @@ function whenSeen(fn: () => void): void {
 }
 
 export const useConsole = create<ConsoleState>((set, get) => ({
-  status: "connecting", view: null, org: [], people: null, t: 0, mode: "live", feed: "gencloud", realNames: false, genesysOrg: null, canSwitchFeed: false, cueAgent: null, canCue: false, staleFor: 0, agentT: 0, agentsLoading: false, replay: null,
+  status: "connecting", view: null, org: [], people: null, t: 0, mode: "live", feed: "gencloud", realNames: false, genesysOrg: null, canSwitchFeed: false, cueAgent: null, canCue: false, me: null, staleFor: 0, agentT: 0, agentsLoading: false, replay: null,
   queue: null, rules: [], agents: [], queues: {}, members: {}, leads: {}, unsupervised: 0, severalLobs: 0, viewerName: null, queueMap: [], incidents: [], ledger: [], toasts: [], nudge: null,
   toast(kind, title, body) {
     const id = ++toastSeq;
@@ -112,7 +118,7 @@ function apply(msg: StreamMsg) {
     agents: msg.agents ?? mergeAgents(s.agents, msg.agentsChanged),
     members: msg.members ?? (init ? {} : s.members), leads: msg.leads ?? (init ? {} : s.leads), unsupervised: msg.unsupervised ?? (init || msg.leads ? 0 : s.unsupervised), severalLobs: msg.severalLobs ?? (init || msg.leads ? 0 : s.severalLobs), viewerName: msg.viewerName ?? null, queueMap: msg.queueMap ?? (init ? [] : s.queueMap),
     ...(init
-      ? { view: init.view, people: init.people, feed: init.feed, realNames: init.realNames, genesysOrg: init.genesysOrg ?? null, canSwitchFeed: init.canSwitchFeed, cueAgent: init.cueAgent ?? null, canCue: init.canCue ?? false, ledger: msg.ledger }
+      ? { view: init.view, people: init.people, feed: init.feed, realNames: init.realNames, genesysOrg: init.genesysOrg ?? null, canSwitchFeed: init.canSwitchFeed, cueAgent: init.cueAgent ?? null, canCue: init.canCue ?? false, me: init.me, ledger: msg.ledger }
       : { ledger: mergeLedger(s.ledger, msg.ledger) }),
     ...(nudge ? { nudge } : null),
   }));
@@ -127,6 +133,30 @@ function apply(msg: StreamMsg) {
 let source: EventSource | null = null;
 /** Bumped on every connect/disconnect so a superseded connect() never opens a second stream. */
 let attempt = 0;
+let retry: ReturnType<typeof setTimeout> | null = null;
+
+/** While the floor is still loading, try again this often. */
+const STARTING_RETRY_MS = 15_000;
+/** Not on the floor: try again this often, so the person gets back in when the floor changes back. */
+const NO_ACCESS_RETRY_MS = 60_000;
+/** A stream the server closed (a restart, a session that ended): check again after this long. */
+const CLOSED_RETRY_MS = 5_000;
+
+/** Nobody is signed in: go to the sign-in screen, which brings the person back here afterwards. */
+export function toSignIn(): void {
+  disconnect();
+  useConsole.setState({ status: "unauthorized" });
+  // A full page load on purpose: after signing in, the console starts again with an empty store.
+  // eslint-disable-next-line @next/next/no-location-assign-relative-destination
+  window.location.assign(`/?next=${encodeURIComponent(window.location.pathname + window.location.search)}`);
+}
+
+/** Signed in but not let onto the floor. Keep trying: every 15 seconds while it starts, every minute when not on it. */
+export function denied(kind: DeniedKind): void {
+  disconnect();
+  useConsole.setState({ status: kind });
+  retry = setTimeout(() => void connect(), kind === "starting" ? STARTING_RETRY_MS : NO_ACCESS_RETRY_MS);
+}
 
 /** Open the server stream. The browser reconnects by itself and gets a fresh snapshot each time. */
 export async function connect(): Promise<void> {
@@ -134,13 +164,29 @@ export async function connect(): Promise<void> {
   const mine = attempt;
   const res = await fetch("/api/session").catch(() => null);
   if (mine !== attempt) return;
-  if (res?.status === 401) { useConsole.setState({ status: "unauthorized" }); return; }
-  source = new EventSource("/api/stream");
-  source.onmessage = e => apply(JSON.parse(e.data) as StreamMsg);
+  if (res?.status === 401) return toSignIn();
+  if (res && !res.ok) {
+    const body = (await res.json().catch(() => ({}))) as { error?: unknown };
+    if (mine !== attempt) return;
+    const kind = deniedOf(res.status, body.error);
+    if (kind) return denied(kind);
+  }
+  if (useConsole.getState().status !== "ready") useConsole.setState({ status: "connecting" });
+  const es = new EventSource("/api/stream");
+  source = es;
+  es.onmessage = e => apply(JSON.parse(e.data) as StreamMsg);
+  // A network drop reconnects by itself. A refusal (401, 403, 503) closes the stream for good: ask /api/session why.
+  es.onerror = () => {
+    if (es !== source || es.readyState !== EventSource.CLOSED) return;
+    source = null;
+    retry = setTimeout(() => void connect(), CLOSED_RETRY_MS);
+  };
 }
 
 export function disconnect(): void {
   attempt++;
+  if (retry) clearTimeout(retry);
+  retry = null;
   source?.close();
   source = null;
 }

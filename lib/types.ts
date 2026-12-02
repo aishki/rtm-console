@@ -106,6 +106,8 @@ export interface IncidentOwner { who: string | null; role: Role; name: string | 
 
 /** Who the console is viewed as. `who` is the person's uid (agent, Team Lead or Manager); null for Admin and Senior Leader. */
 export interface View { role: Role; who: string | null }
+/** Who an audited action is taken as (`view`) plus the signed-in person behind it: their Domain ID, absent or null when no one signed in (the simulator, imports, tests). */
+export type Actor = View & { domainId?: string | null };
 
 /** Floor queue numbers. `sl` is null when the source has no service level yet (not 0%). */
 export interface Queue { cq: number; sl: number | null; asa: number; ab: number }
@@ -255,6 +257,8 @@ export interface TickMsg {
 export interface InitMsg extends TickMsg {
   type: "init";
   view: View; people: PeopleDirectory | null;
+  /** The signed-in person; `role` is their real role, not the one they are viewing as. */
+  me: { name: string; domainId: string; role: Role };
   feed: FeedKind;
   /** Simulator only: the teams and agents carry real names from the Gencloud roster. */
   realNames: boolean;
@@ -264,7 +268,7 @@ export interface InitMsg extends TickMsg {
   canSwitchFeed: boolean;
   /** Demo floor, presenter only: the name of the agent the cue keys move. */
   cueAgent: string | null;
-  /** The demo floor's cue keys work for this viewer: an Admin, or any view while "View as" is on. */
+  /** The demo floor's cue keys work for this viewer: an Admin, including one viewing as someone else. */
   canCue: boolean;
 }
 export type StreamMsg = TickMsg | InitMsg;

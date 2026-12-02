@@ -5,7 +5,9 @@ import type { ImportSummary } from "@/lib/import/floor";
 import type { OrgId } from "@/lib/orgs";
 import type { AgentState, FeedKind, FloorSource, Incident, Instance, InvAction, Place, QueueMapResult, ReplayMeta, Role, Rule, RuleOverride, View } from "@/lib/types";
 import type { OverridePatch } from "@/lib/engine/overrides";
-import { connect, useConsole } from "./store";
+import { pauseAlerts } from "./alerts";
+import { deniedOf } from "./signIn";
+import { connect, denied, disconnect, toSignIn, useConsole } from "./store";
 
 /** A refusal from the API. `details` lists every problem when the server found several. */
 export class ApiError extends Error {
@@ -16,6 +18,10 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(path, init);
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
+    // Signed out, or no longer let onto the floor: the whole console changes, not just this action.
+    if (res.status === 401) toSignIn();
+    const kind = deniedOf(res.status, data.error);
+    if (kind) denied(kind);
     const message = typeof data.error === "string" ? data.error : `Request failed (${res.status}).`;
     throw new ApiError(message, Array.isArray(data.errors) ? data.errors : [message]);
   }
@@ -94,6 +100,43 @@ export const api = {
     await connect();
   },
 };
+
+/** A sign-in route's answer: what it returned, or the server's own error text to show as-is. */
+export type AuthResult<T> = (T & { ok: true }) | { ok: false; status: number; error: string };
+
+const NETWORK_ERROR = "Request failed. Check that the server is running.";
+
+/** POST to a sign-in route. Unlike `call`, a 401, 403 or 503 here is an answer for the form, not a console state. */
+async function authPost<T>(path: string, body: unknown): Promise<AuthResult<T>> {
+  try {
+    const res = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+    if (res.ok) return { ...(data as T), ok: true };
+    return { ok: false, status: res.status, error: typeof data.error === "string" ? data.error : `Request failed (${res.status}).` };
+  } catch {
+    return { ok: false, status: 0, error: NETWORK_ERROR };
+  }
+}
+
+/** Sign-in step 1: would this Domain ID get in? Answers with the initials for the "Signing in as" card. */
+export const checkDomainId = (domainId: string) => authPost<{ domainId: string; initials: string }>("/api/login/check", { domainId });
+
+/** Sign-in step 2: sets the session cookie and answers with where to go. */
+export const signIn = (domainId: string, password: string, next: string | undefined) =>
+  authPost<{ next: string }>("/api/login", { domainId, password, next });
+
+/**
+ * Sign out: drop this browser's push subscription first (here and on the server), so a shared floor PC stops getting
+ * this person's alerts, then end the session and go to the sign-in screen. Each step is best effort; the last always runs.
+ */
+export async function signOut(): Promise<void> {
+  disconnect();
+  await Promise.race([pauseAlerts().catch(() => {}), new Promise(r => setTimeout(r, 3000))]);
+  await fetch("/api/logout", { method: "POST" }).catch(() => {});
+  // A full page load on purpose: the next person starts with an empty store and no open stream.
+  // eslint-disable-next-line @next/next/no-location-assign-relative-destination
+  window.location.assign("/");
+}
 
 /** Save a server export; the route sets the file name. */
 export function download(url: string): void {

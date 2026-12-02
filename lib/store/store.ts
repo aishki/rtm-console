@@ -1,6 +1,6 @@
 import type { QueueMapRow } from "@/lib/import/queueMap";
 import type { OrgId } from "@/lib/orgs";
-import type { FloorSource, Incident, Instance, InvAction, OrgPerson, Place, Role, Rule, RuleId, RuleOverride, Team, View } from "@/lib/types";
+import type { Actor, FloorSource, Incident, Instance, InvAction, OrgPerson, Place, Role, Rule, RuleId, RuleOverride, Team } from "@/lib/types";
 import type { IncidentSeq } from "@/lib/engine/escalation";
 import type { AckVia, SavedFloor } from "@/lib/engine/record";
 
@@ -22,10 +22,12 @@ export interface RosterNames {
   queues?: { id: string; name: string; division?: string }[];
 }
 
-/** A browser registered for desktop alerts, and who it is signed in as. */
+/** A browser registered for desktop alerts: the Domain ID it is signed in as, and the session (its hash) that registered it. */
 export interface SavedSubscription {
   sub: { endpoint: string; keys: { p256dh: string; auth: string } };
-  view: { role: Role; who: string | null };
+  domainId: string;
+  /** Null when no session is known; the subscription then lasts until the browser unsubscribes. */
+  sessionHash: string | null;
   /** The browser, as its User-Agent header names it. */
   userAgent?: string;
 }
@@ -87,25 +89,33 @@ export interface SourceEvent {
 /** What the floor shows: a Genesys org's feed, or the simulator. */
 export interface FloorChoice { source: FloorSource; org: OrgId }
 
+/** A signed-in browser. `hash` is the SHA-256 of its cookie; `pwdChangedAt` the CGSAuth password stamp seen at sign-in. */
+export interface SessionRow {
+  hash: string; domainId: string; name: string;
+  createdAt: Date; expiresAt: Date; checkedAt: Date;
+  pwdChangedAt: Date | null;
+  ip: string; userAgent: string;
+}
+
 // Every audited change takes `by`: who made it (a uid; null for an Admin or Senior Leader, who
-// have no person) and as what role. It becomes audit_event.actor_id and actor_role.
+// have no person) and as what role. It becomes audit_event.actor_id, actor_role and actor_domain_id.
 
 export interface Store {
   readonly kind: "memory" | "postgres";
   /** The rules at their current versions, in the console's order, each with its current overrides. */
   loadRules(): Promise<Rule[]>;
   /** A rule's settings changed. Saved shortly after, as a new version; edits in quick succession become one. */
-  ruleChanged(rule: Rule, by?: View | null): void;
+  ruleChanged(rule: Rule, by?: Actor | null): void;
   /**
    * A rule's override for one Tower, Sub-Tower or LOB changed. Saved shortly after, as a new version;
    * edits in quick succession become one. An override with no settings left removes it.
    */
-  overrideChanged(ruleId: RuleId, override: RuleOverride, by?: View | null): void;
+  overrideChanged(ruleId: RuleId, override: RuleOverride, by?: Actor | null): void;
 
   /** Everything else the app needs at start-up. */
   loadBoot(): Promise<Omit<BootData, "rules">>;
   /** Replace the whole queue map. Resolves once it is kept, so the upload can say so. */
-  saveQueueMap(rows: QueueMapRow[], by: View | null): Promise<void>;
+  saveQueueMap(rows: QueueMapRow[], by: Actor | null): Promise<void>;
   /** An org's roster or reporting lines changed. Saved shortly after; only the latest per org is written. */
   rosterChanged(org: OrgId, roster: RosterNames): void;
   /** A browser registered for desktop alerts, or moved to another person. */
@@ -117,7 +127,7 @@ export interface Store {
   /** The floor now shows this org. */
   activeOrgChanged(org: OrgId): void;
   /** Someone switched the floor between orgs or to and from the simulator: an audit entry. */
-  feedSwitched(from: FloorChoice, to: FloorChoice, by: View | null, at: Date): void;
+  feedSwitched(from: FloorChoice, to: FloorChoice, by: Actor | null, at: Date): void;
 
   // A Genesys org's floor. `date` is the floor date (Eastern, YYYY-MM-DD) a record belongs to.
   /** The org's floor is on `date`: its shift starts, and the one before ends. */
@@ -125,11 +135,11 @@ export interface Store {
   /** A call-out was raised, with the strike it counted and the incident it opened. */
   instanceFired(org: OrgId, date: string, rec: Instance, x: FiredInfo): void;
   /** Call-outs were acknowledged. Acknowledge all also leaves an audit entry. */
-  instancesAcked(ns: number[], by: View | null, via: AckVia, at: Date): void;
+  instancesAcked(ns: number[], by: Actor | null, via: AckVia, at: Date): void;
   /** The agent attached a reason to a call-out. */
   instanceCommented(n: number, text: string, at: Date): void;
   /** An investigation moved, with an audit entry. */
-  incidentMoved(i: Incident, action: InvAction, by: View | null, at: Date): void;
+  incidentMoved(i: Incident, action: InvAction, by: Actor | null, at: Date): void;
   /** The queue and system rules in breach changed (firedKeys() in lib/engine/record.ts). */
   floorFiredChanged(org: OrgId, date: string, keys: string[]): void;
   /** A desktop alert went to a browser. These gather and are written a few at a time. */
@@ -138,6 +148,21 @@ export interface Store {
   eventsReceived(events: SourceEvent[]): void;
   /** A new floor day began at `since` (its midnight): the events from before it are emptied, for every org. */
   eventsCleared(since: Date): void;
+
+  // Sessions are awaited directly, not through the write queue: sign-in must know the session was kept.
+  /** A person signed in. */
+  createSession(s: SessionRow): Promise<void>;
+  /** The session, or null when it is missing or has expired (`expiresAt <= now`). */
+  readSessionRow(hash: string, now: Date): Promise<SessionRow | null>;
+  /** CGSAuth was asked about this session at `at`. */
+  sessionChecked(hash: string, at: Date): Promise<void>;
+  /** Sign out: delete the session. Returns the endpoints of the push subscriptions removed with it. */
+  deleteSession(hash: string): Promise<string[]>;
+  /**
+   * Delete the sessions that expired by `now`, and sweep push subscriptions left without a session (orphans, such as
+   * ones saved while their session was being deleted). Returns the endpoints of every subscription removed.
+   */
+  purgeSessions(now: Date): Promise<string[]>;
 
   /** Write whatever is waiting. */
   flush(): Promise<void>;

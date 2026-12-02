@@ -1,48 +1,44 @@
 import { resolveView } from "@/lib/engine/scope";
 import { authorize } from "@/lib/server/guard";
-import { liveRuntime, onFloorChange } from "@/lib/server/runtime";
+import { onFloorChange } from "@/lib/server/runtime";
 import { initMsg, newSent, sinceNow, tickMsg } from "@/lib/server/snapshot";
+import { endStreamWhen, streamLifetimeMs } from "@/lib/server/streamLife";
 import type { StreamMsg } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
 /**
- * Server-sent events: one scoped snapshot on connect (and after a data source switch), then every engine
- * second a delta with only what changed for this connection.
+ * Server-sent events: one scoped snapshot on connect, then every engine second a delta with only what changed for
+ * this connection. Who the person is and what they view is decided once, at connect, so the stream ends when the live
+ * floor changes (an org or data source switch) and after about five minutes; the browser reconnects through
+ * authorize() again, and a 401/403/503 then reaches the client's sign-in or denied handling.
  */
 export async function GET(req: Request) {
   const ctx = await authorize();
   if (ctx instanceof Response) return ctx;
-  let rt = ctx.rt;
+  const rt = ctx.rt;
   const enc = new TextEncoder();
   let close = () => {};
 
   const stream = new ReadableStream<Uint8Array>({
     start(controller) {
       const send = (msg: StreamMsg) => controller.enqueue(enc.encode(`data: ${JSON.stringify(msg)}\n\n`));
-      let unsubscribe = () => {};
-      const attach = () => {
-        const view = resolveView(rt.engine.S, ctx.view);
-        let since = sinceNow(rt);
-        // What this connection has, so each tick carries only the agents, incidents and counts that changed.
-        const sent = newSent();
-        send(initMsg(rt, view, sent));
-        unsubscribe = rt.subscribe(batch => {
-          const msg = tickMsg(rt, view, since, batch, sent);
-          since = sinceNow(rt);
-          try { send(msg); } catch { close(); }
-        });
-      };
-      attach();
-      // The floor's data source was switched: carry on from the new floor with a fresh snapshot.
-      const unwatch = rt.kind === "live" ? onFloorChange(() => {
-        unsubscribe();
-        rt = liveRuntime();
-        try { attach(); } catch { close(); }
-      }) : () => {};
+      const view = resolveView(rt.engine.S, ctx.view);
+      let since = sinceNow(rt);
+      // What this connection has, so each tick carries only the agents, incidents and counts that changed.
+      const sent = newSent();
+      send(initMsg(rt, view, ctx.me, sent));
+      const unsubscribe = rt.subscribe(batch => {
+        const msg = tickMsg(rt, view, since, batch, sent);
+        since = sinceNow(rt);
+        try { send(msg); } catch { close(); }
+      });
+      // Never re-attached to a new floor here: ctx was worked out against the old one, and resolveView would snap a
+      // uid it does not know onto someone else. Ending the stream makes the browser reconnect and be identified afresh.
+      const stop = endStreamWhen(() => close(), { lifetimeMs: streamLifetimeMs(), watchFloor: rt.kind === "live" ? onFloorChange : null });
       close = () => {
-        unwatch();
+        stop();
         unsubscribe();
         try { controller.close(); } catch { /* already closed */ }
       };

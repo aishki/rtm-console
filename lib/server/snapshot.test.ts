@@ -8,7 +8,8 @@ import type { Team, View } from "@/lib/types";
 import type { Runtime } from "./runtime";
 import { queueMapRev, saveQueueMap } from "./queueMapStore";
 import { memoryStore } from "@/lib/store/memory";
-import { type Since, initMsg, newSent, tickMsg } from "./snapshot";
+import { type Since, initIdentity, initMsg, newSent, tickMsg } from "./snapshot";
+import { canViewAs } from "./session";
 
 const ORG: Team[] = [
   { team: "Team Alpha", tl: "Rina Velasco", mgr: "Ava Santiago", lob: "PAP Intake" },
@@ -21,6 +22,38 @@ const AGENTS = [
 ];
 const BATCH = { toasts: [], nudges: [] };
 const ADMIN: View = { role: "admin", who: null };
+const ME = { domainId: "AG12345", name: "Ada Admin", role: "admin" as const, who: null };
+const AGENT_ME = { domainId: "AG23456", name: "Amara Reyes", role: "agent" as const, who: "u-amara" };
+
+describe("canViewAs", () => {
+  it("is for Admins, and only while View as is on", () => {
+    expect(canViewAs(ME, true)).toBe(true);
+    expect(canViewAs(ME, false)).toBe(false);
+    expect(canViewAs(AGENT_ME, true)).toBe(false);
+    expect(canViewAs({ role: "tl" }, true)).toBe(false);
+  });
+});
+
+describe("initIdentity", () => {
+  it("sends the directory only to an Admin with View as on, and always the real role", () => {
+    const { engine } = setup();
+    const S = engine.S;
+    const admin = initIdentity(S, ME, canViewAs(ME, true));
+    expect(admin.people).not.toBeNull();
+    expect(admin.me).toEqual({ name: "Ada Admin", domainId: "AG12345", role: "admin" });
+    expect(initIdentity(S, ME, canViewAs(ME, false)).people).toBeNull();
+    const agent = initIdentity(S, AGENT_ME, canViewAs(AGENT_ME, true));
+    expect(agent.people).toBeNull();
+    expect(agent.me.role).toBe("agent");
+  });
+
+  it("an agent gets no directory from initMsg", () => {
+    const { rt } = setup();
+    const m = initMsg({ ...rt, feed: { kind: "sim" }, pendingNudge: () => null } as unknown as Runtime, { role: "agent", who: "u-amara" }, AGENT_ME);
+    expect(m.people).toBeNull();
+    expect(m.me.role).toBe("agent");
+  });
+});
 
 function setup() {
   const engine = createEngine({});
@@ -80,7 +113,7 @@ describe("tickMsg deltas for one connection", () => {
     const s = setup();
     const rt = { ...s.rt, feed: { kind: "sim" }, pendingNudge: () => null } as unknown as Runtime;
     const sent = newSent();
-    const init = initMsg(rt, ADMIN, sent);
+    const init = initMsg(rt, ADMIN, ME, sent);
     let since = s.now();
     /** The next tick's message, as the stream route would send it. */
     const next = (batch = { toasts: [], nudges: [] }) => { const m = tickMsg(rt, ADMIN, since, batch, sent); since = s.now(); return m; };

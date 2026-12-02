@@ -17,11 +17,14 @@
     "db:status": "kysely migrate:list --no-outdated-check",
     "db:rollback": "tsx tools/db/local-only.ts && kysely migrate:down --no-outdated-check",
     "db:types": "tsx tools/db/types.ts",
-    "db:role-passwords": "node tools/db/role-passwords.mjs"
+    "db:role-passwords": "node tools/db/role-passwords.mjs",
+    "bench:stream": "tsx tools/bench/stream-fanout.ts"
   },
   "dependencies": {
+    "bcryptjs": "3.0.3",
     "exceljs": "^4.4.0",
     "kysely": "0.29.6",
+    "mongodb": "7.9.1",
     "next": "16.3.8",
     "pg": "8.23.1",
     "react": "19.2.8",

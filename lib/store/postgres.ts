@@ -6,7 +6,7 @@ import { domainIdOf } from "@/lib/engine/format";
 import type { QueueMapRow } from "@/lib/import/queueMap";
 import { ORGS, type OrgId, isOrgId } from "@/lib/orgs";
 import { queueKey } from "@/lib/queueStats";
-import type { Incident, Instance, InvAction, Place, Role, Rule, RuleId, RuleOverride, View } from "@/lib/types";
+import type { Actor, Incident, Instance, InvAction, Place, Rule, RuleId, RuleOverride } from "@/lib/types";
 import type { AckVia } from "@/lib/engine/record";
 import { floorDate, floorMidnight } from "@/lib/floorTime";
 import { loadActiveOrg } from "@/lib/server/tokenStore";
@@ -26,26 +26,26 @@ type Settings = Pick<Rule, "thr" | "unit" | "sev" | "route" | "on">;
 
 /** A write waiting in the queue. Each is written in its own transaction, in the order they happened. */
 type Pending =
-  | { kind: "rule"; ruleId: RuleId; by: View | null; settings: Settings }
-  | { kind: "override"; ruleId: RuleId; by: View | null; override: RuleOverride }
+  | { kind: "rule"; ruleId: RuleId; by: Actor | null; settings: Settings }
+  | { kind: "override"; ruleId: RuleId; by: Actor | null; override: RuleOverride }
   | { kind: "roster"; org: OrgId; roster: RosterNames }
   | { kind: "sub"; s: SavedSubscription }
   | { kind: "unsub"; endpoint: string }
   | { kind: "delivered"; endpoints: Set<string> }
   | { kind: "org"; org: OrgId }
-  | { kind: "feed"; from: FloorChoice; to: FloorChoice; by: View | null; at: Date }
+  | { kind: "feed"; from: FloorChoice; to: FloorChoice; by: Actor | null; at: Date }
   | { kind: "shift"; org: OrgId; date: string }
   | { kind: "fired"; org: OrgId; date: string; rec: Instance; x: FiredInfo }
-  | { kind: "acked"; ns: number[]; by: View | null; via: AckVia; at: Date }
+  | { kind: "acked"; ns: number[]; by: Actor | null; via: AckVia; at: Date }
   | { kind: "comment"; n: number; text: string; at: Date }
-  | { kind: "incident"; i: Incident; action: InvAction; by: View | null; at: Date }
+  | { kind: "incident"; i: Incident; action: InvAction; by: Actor | null; at: Date }
   | { kind: "floorFired"; org: OrgId; date: string; keys: string[] }
   | { kind: "notes"; rows: NotificationSent[] }
   | { kind: "events"; rows: SourceEvent[] }
   | { kind: "clearEvents"; since: Date };
 
 /** The same person in the same role: edits by one actor fold together. */
-const sameActor = (a: View | null, b: View | null) => a?.who === b?.who && a?.role === b?.role;
+const sameActor = (a: Actor | null, b: Actor | null) => a?.who === b?.who && a?.role === b?.role && (a?.domainId ?? null) === (b?.domainId ?? null);
 const settingsOf = (r: Rule): Settings => ({ thr: r.thr, unit: r.unit, sev: r.sev, route: r.route, on: r.on });
 const chunks = <T>(xs: T[]): T[][] => Array.from({ length: Math.ceil(xs.length / CHUNK) }, (_, i) => xs.slice(i * CHUNK, (i + 1) * CHUNK));
 const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
@@ -173,7 +173,7 @@ async function lobIds(tx: Transaction<DB>, rows: QueueMapRow[]): Promise<Map<str
   return out;
 }
 
-async function writeQueueMap(tx: Transaction<DB>, rows: QueueMapRow[], by: View | null, action: string): Promise<void> {
+async function writeQueueMap(tx: Transaction<DB>, rows: QueueMapRow[], by: Actor | null, action: string): Promise<void> {
   const before = await tx.selectFrom("queue_lob_map").select(sql<string>`count(*)`.as("n")).executeTakeFirstOrThrow();
   const ids = await lobIds(tx, rows);
   await tx.deleteFrom("queue_lob_map").execute();
@@ -317,10 +317,10 @@ export function postgresStore(db: Kysely<DB>, opts: { foldMs?: number; log?: (ms
       case "override": return writeOverride(tx, e);
       case "roster": return writeRoster(tx, e.org, e.roster);
       case "sub": {
-        const { sub, view, userAgent } = e.s;
-        const row = { endpoint_hash: hashOf(sub.endpoint), endpoint: sub.endpoint, p256dh: sub.keys.p256dh, auth: sub.keys.auth, person_id: view.who, role: view.role, user_agent: userAgent ?? null };
+        const { sub, domainId, sessionHash, userAgent } = e.s;
+        const row = { endpoint_hash: hashOf(sub.endpoint), endpoint: sub.endpoint, p256dh: sub.keys.p256dh, auth: sub.keys.auth, domain_id: domainId, session_hash: sessionHash, user_agent: userAgent ?? null };
         await tx.insertInto("push_subscription").values(row).onConflict(oc => oc.column("endpoint_hash").doUpdateSet({
-          p256dh: row.p256dh, auth: row.auth, person_id: row.person_id, role: row.role, user_agent: row.user_agent, updated_at: sql`now()`,
+          p256dh: row.p256dh, auth: row.auth, domain_id: row.domain_id, session_hash: row.session_hash, user_agent: row.user_agent, updated_at: sql`now()`,
         })).execute();
         return;
       }
@@ -462,14 +462,47 @@ export function postgresStore(db: Kysely<DB>, opts: { foldMs?: number; log?: (ms
       const queueMap = await readQueueMap(db);
       const rosters: Partial<Record<OrgId, RosterNames | null>> = {};
       for (const o of ORGS) rosters[o.id] = await readRoster(db, o.id);
-      const subs = await db.selectFrom("push_subscription").select(["endpoint", "p256dh", "auth", "person_id", "role", "user_agent"]).execute();
+      const subs = await db.selectFrom("push_subscription").select(["endpoint", "p256dh", "auth", "domain_id", "session_hash", "user_agent"]).execute();
       const shown = await db.selectFrom("genesys_org").select("org_id").where("on_screen", "=", true).executeTakeFirst();
       return {
         queueMap, rosters, floors: await floorsWithCalls(), ...(await readCounters(db)),
-        subscriptions: subs.map(s => ({ sub: { endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } }, view: { role: s.role as Role, who: s.person_id }, ...(s.user_agent !== null && { userAgent: s.user_agent }) })),
+        subscriptions: subs.map(s => ({ sub: { endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } }, domainId: s.domain_id, sessionHash: s.session_hash, ...(s.user_agent !== null && { userAgent: s.user_agent }) })),
         // Before the database knew it, the org on screen was in .rtm/genesys-org.
         ...(shown && isOrgId(shown.org_id) ? { activeOrg: shown.org_id } : opts.importDir !== null ? { activeOrg: loadActiveOrg(opts.importDir) } : {}),
       };
+    },
+
+    async createSession(s) {
+      await db.insertInto("app_session").values({
+        session_hash: s.hash, domain_id: s.domainId, name: s.name, created_at: s.createdAt, expires_at: s.expiresAt,
+        checked_at: s.checkedAt, pwd_changed_at: s.pwdChangedAt, ip: s.ip, user_agent: s.userAgent,
+      }).execute();
+    },
+    async readSessionRow(hash, now) {
+      const r = await db.selectFrom("app_session").selectAll().where("session_hash", "=", hash).where("expires_at", ">", now).executeTakeFirst();
+      return r ? { hash: r.session_hash, domainId: r.domain_id, name: r.name, createdAt: r.created_at, expiresAt: r.expires_at, checkedAt: r.checked_at, pwdChangedAt: r.pwd_changed_at, ip: r.ip, userAgent: r.user_agent } : null;
+    },
+    async sessionChecked(hash, at) {
+      await db.updateTable("app_session").set({ checked_at: at }).where("session_hash", "=", hash).execute();
+    },
+    async deleteSession(hash) {
+      await flush(); // a subscription still waiting to be written would otherwise outlive its session
+      return db.transaction().execute(async tx => {
+        const gone = await tx.deleteFrom("push_subscription").where("session_hash", "=", hash).returning("endpoint").execute();
+        await tx.deleteFrom("app_session").where("session_hash", "=", hash).execute();
+        return gone.map(r => r.endpoint);
+      });
+    },
+    async purgeSessions(now) {
+      await flush();
+      return db.transaction().execute(async tx => {
+        const ended = tx.selectFrom("app_session").select("session_hash").where("expires_at", "<=", now);
+        const gone = await tx.deleteFrom("push_subscription").where("session_hash", "in", ended).returning("endpoint").execute();
+        await tx.deleteFrom("app_session").where("expires_at", "<=", now).execute();
+        // Orphans: no session recorded, or one that is gone (a save that raced a sign-out).
+        const orphans = await sql<{ endpoint: string }>`DELETE FROM push_subscription WHERE session_hash IS NULL OR NOT EXISTS (SELECT 1 FROM app_session s WHERE s.session_hash = push_subscription.session_hash) RETURNING endpoint`.execute(tx);
+        return [...gone, ...orphans.rows].map(r => r.endpoint);
+      });
     },
 
     async saveQueueMap(rows, by) {

@@ -1,4 +1,4 @@
-import { authorize, authorizeFor, deny, readJson } from "@/lib/server/guard";
+import { actorOf, authorize, authorizeFor, deny, readJson } from "@/lib/server/guard";
 import { publishAll } from "@/lib/server/runtime";
 import { store } from "@/lib/server/store";
 import { loadQueueMap } from "@/lib/server/queueMapStore";
@@ -49,7 +49,7 @@ export async function PATCH(req: Request) {
   }
   // A new rule version and an audit entry, saved shortly after (quick edits become one).
   // The demo floor's rules are its own copy: nothing about them is saved.
-  if (ctx.rt.feed.kind !== "demo") store().ruleChanged(rule, ctx.view);
+  if (ctx.rt.feed.kind !== "demo") store().ruleChanged(rule, actorOf(ctx));
   publishAll();
   return Response.json({ rule });
 }
@@ -88,7 +88,7 @@ function patchOverride(ctx: Ctx, rule: Rule, body: Record<string, unknown>): Res
 
   const override = ctx.rt.engine.setOverride(rule.id, place, patch);
   // A new override version, saved shortly after (quick edits become one). No settings left removes it.
-  if (ctx.rt.feed.kind !== "demo") store().overrideChanged(rule.id, override ?? place, ctx.view);
+  if (ctx.rt.feed.kind !== "demo") store().overrideChanged(rule.id, override ?? place, actorOf(ctx));
   publishAll();
   return Response.json({ rule, override });
 }

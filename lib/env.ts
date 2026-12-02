@@ -27,6 +27,11 @@ const secret = (min: number) => text()
   .refine(v => !PLACEHOLDER.test(v.trim()), "is still a placeholder value");
 const flag = () => z.enum(["0", "1"], { error: 'must be "1" or "0"' });
 const int = (min: number, max: number) => z.coerce.number({ error: "must be a whole number" }).int("must be a whole number").min(min).max(max);
+const mongoUrl = () => text()
+  .regex(/^mongodb(\+srv)?:\/\//, { error: "must start with mongodb:// or mongodb+srv://", abort: true })
+  .min(20, "must be at least 20 characters")
+  .refine(v => !PLACEHOLDER.test(v.trim()), "is still a placeholder value");
+const supportUrl = () => text().regex(/^(https:\/\/|mailto:)/, "must start with https:// or mailto:");
 const pgUrl = () => text().regex(/^postgres(ql)?:\/\//, "must start with postgres:// or postgresql://");
 
 function validZone(zone: string): boolean {
@@ -57,9 +62,15 @@ const fields = {
   NEXT_PUBLIC_FEED: text().optional(),
   NEXT_PUBLIC_VIEW_AS: flag().optional(),
   NEXT_PUBLIC_DEV_TOOLS: flag().optional(),
+  /** Where the sign-in page sends people who need help: an https:// page or a mailto: link. */
+  NEXT_PUBLIC_SUPPORT_URL: supportUrl().optional(),
 
-  RTM_SITE_PASSWORD: secret(8).optional(),
   RTM_ADMIN_SECRET: secret(16).optional(),
+  /** The CGSAuth database, read to check Domain ID and password at sign-in. Unset = sign-in is unavailable. */
+  MONGODB_URI_CGSAUTH: mongoUrl().optional(),
+  /** Comma-separated Domain IDs that sign in as Admin and as Senior Leader. Malformed entries are ignored (see idList). */
+  RTM_ADMIN_IDS: text().optional(),
+  RTM_SENIOR_IDS: text().optional(),
   RTM_TIME_ZONE: text().refine(validZone, "is not a time zone (use an IANA name such as America/New_York)").default("America/New_York"),
 
   GENESYS_TOKEN: text().optional(),
@@ -115,6 +126,34 @@ function checkTls(v: { APP_ENV: AppEnv; DB_SSLMODE: string; DB_CA_CERT?: string 
   if (v.DB_CA_CERT && !existsSync(v.DB_CA_CERT)) add({ path: "DB_CA_CERT", message: "names a file that does not exist" });
 }
 
+const MONGO_FALSY = ["false", "f", "0", "n", "no"];
+const MONGO_TRUTHY = ["true", "t", "1", "y", "yes"];
+const MONGO_TLS_RELAXERS = ["tlsinsecure", "tlsallowinvalidcertificates", "tlsallowinvalidhostnames", "tlsdisableocspendpointcheck", "tlsdisablecertificaterevocationcheck"];
+
+/**
+ * What is wrong with a MongoDB URI's TLS settings, or null. Parses the options the way the driver
+ * does (`&` or `;` between options, names in any case, yes/no/1/0 as well as true/false), and denies
+ * by default: a plain mongodb:// URI must turn TLS on; mongodb+srv:// has it on unless switched off.
+ */
+export function mongoTlsProblem(uri: string): string | null {
+  const q = uri.indexOf("?");
+  const opts = new Map<string, string>();
+  if (q >= 0) for (const part of uri.slice(q + 1).split(/[&;]/)) {
+    if (!part) continue;
+    const eq = part.indexOf("=");
+    const dec = (x: string) => { try { return decodeURIComponent(x); } catch { return x; } };
+    opts.set(dec(eq < 0 ? part : part.slice(0, eq)).toLowerCase(), eq < 0 ? "" : dec(part.slice(eq + 1)).toLowerCase());
+  }
+  const tls = [opts.get("tls"), opts.get("ssl")];
+  if (tls.some(x => x !== undefined && MONGO_FALSY.includes(x))) return "must not turn off TLS checks outside development or test";
+  if (MONGO_TLS_RELAXERS.some(k => { const x = opts.get(k); return x !== undefined && MONGO_TRUTHY.includes(x); })) return "must not turn off TLS checks outside development or test";
+  if (!/^mongodb\+srv:/i.test(uri) && !tls.some(x => x !== undefined && MONGO_TRUTHY.includes(x))) return "must turn on TLS (tls=true) outside development or test";
+  return null;
+}
+
+/** The database a MongoDB connection string names (its path), or null when it names none. */
+export const mongoDbName = (uri: string): string | null => /^mongodb(?:\+srv)?:\/\/[^/?]+\/([^/?]+)/.exec(uri)?.[1] ?? null;
+
 const all = (keys: readonly string[], v: Raw) => keys.every(k => v[k] !== undefined);
 const none = (keys: readonly string[], v: Raw) => keys.every(k => v[k] === undefined);
 
@@ -127,6 +166,14 @@ const serverSchema = z.object(fields).superRefine((v, ctx) => {
   }
   checkDatabase(raw, v.PERSISTENCE_MODE === "postgres", add);
   checkTls(v, add);
+  if (v.MONGODB_URI_CGSAUTH && !SAFE_ENVS.includes(v.APP_ENV)) {
+    const problem = mongoTlsProblem(v.MONGODB_URI_CGSAUTH);
+    if (problem) add({ path: "MONGODB_URI_CGSAUTH", message: problem });
+  }
+
+  if (v.MONGODB_URI_CGSAUTH && !mongoDbName(v.MONGODB_URI_CGSAUTH)) {
+    add({ path: "MONGODB_URI_CGSAUTH", message: "must name the database, e.g. .../cgsauth" });
+  }
 
   const oauth = ["GENCLOUD_CLIENT_ID", "GENCLOUD_CLIENT_SECRET"];
   if (!all(oauth, raw) && !none(oauth, raw)) for (const k of oauth) if (raw[k] === undefined) add({ path: k, message: "is missing: the Genesys OAuth client needs both its ID and its secret" });
@@ -181,9 +228,15 @@ export function migrationLogin<T extends DbEnv>(e: T): T {
   return e.DB_MIGRATE_USER && e.DB_MIGRATE_PASSWORD ? { ...e, DB_USER: e.DB_MIGRATE_USER, DB_PASSWORD: e.DB_MIGRATE_PASSWORD } : e;
 }
 
-const publicSchema = z.object({ NEXT_PUBLIC_FEED: fields.NEXT_PUBLIC_FEED, NEXT_PUBLIC_VIEW_AS: fields.NEXT_PUBLIC_VIEW_AS, NEXT_PUBLIC_DEV_TOOLS: fields.NEXT_PUBLIC_DEV_TOOLS });
+const publicSchema = z.object({ NEXT_PUBLIC_FEED: fields.NEXT_PUBLIC_FEED, NEXT_PUBLIC_VIEW_AS: fields.NEXT_PUBLIC_VIEW_AS, NEXT_PUBLIC_DEV_TOOLS: fields.NEXT_PUBLIC_DEV_TOOLS, NEXT_PUBLIC_SUPPORT_URL: fields.NEXT_PUBLIC_SUPPORT_URL });
 /** The settings built into the browser bundle, checked by next.config.ts at build time. */
 export const parsePublicEnv = (raw: Raw) => parseWith(publicSchema, raw, "build settings");
+
+/** A comma-separated list of Domain IDs as a set: trimmed, upper-cased, and only entries of the form AG12345 kept. */
+export function idList(raw?: string): Set<string> {
+  const ids = (raw ?? "").split(",").map(s => s.trim().toUpperCase()).filter(s => /^[A-Z]{2}\d{5}$/.test(s));
+  return new Set(ids);
+}
 
 let cached: Env | undefined;
 /** This process's settings, checked on first use. */

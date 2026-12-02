@@ -509,15 +509,6 @@ The dialog for importing a day of floor data and replaying it through the rules 
 `, `
 mount(h(R.CsvImportDialog, { onClose: function () {}, onStarted: function () {} }));`);
 
-card("LockScreen", "Chrome", 520, "components/chrome/LockScreen.tsx", 0, `
-The password wall shown before the console: the Carelon wordmark, the product name, one password field and Unlock.
-
-- You provide \`next\`, the path to open after a correct password.
-- It fills the screen and centres a 400px card. The error line under the button keeps its height, so the card does not jump when a message appears.
-- It posts the password to the app's unlock route; in this preview there is no server, so submitting shows the request-failed message.
-`, `
-mount(h(R.LockScreen, { next: '/console' }));`);
-
 card("ConsoleShell", "Chrome", 760, "components/chrome/ConsoleShell.tsx", 0, `
 The page frame for every console screen: the sticky header (Navbar and ContextBar), the main column with its gutters, the footer with the data-source notes and the "Powered by BITS" credit, and the toast and nudge layers.
 

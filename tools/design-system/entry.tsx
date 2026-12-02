@@ -11,7 +11,6 @@ export * from "@/components/chrome/NudgePopup";
 export * from "@/components/chrome/Navbar";
 export * from "@/components/chrome/ContextBar";
 export * from "@/components/chrome/ConsoleShell";
-export * from "@/components/chrome/LockScreen";
 export * from "@/components/chrome/CsvImportDialog";
 export * from "@/components/console/AgentCard";
 export * from "@/components/console/AgentGridToolbar";

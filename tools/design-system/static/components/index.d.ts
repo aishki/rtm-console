@@ -213,8 +213,6 @@ export function ContextBar(): JSX.Element;
 export function NudgePopup(): JSX.Element | null;
 export interface CsvImportDialogProps { onClose: () => void; onStarted: () => void }
 export function CsvImportDialog(props: CsvImportDialogProps): JSX.Element;
-export interface LockScreenProps { /** Where to go after a correct password. */ next: string }
-export function LockScreen(props: LockScreenProps): JSX.Element;
 export interface ConsoleShellProps { children: ReactNode }
 export function ConsoleShell(props: ConsoleShellProps): JSX.Element;
 

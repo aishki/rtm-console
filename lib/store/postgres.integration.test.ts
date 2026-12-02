@@ -58,7 +58,7 @@ describe.skipIf(!url)("PostgreSQL: migrations and the store", () => {
   it("migrates an empty database, and a second run does nothing", async () => {
     const first = await migrator().migrateToLatest();
     expect(first.error).toBeUndefined();
-    expect(first.results?.map(r => r.status)).toEqual(["Success", "Success", "Success", "Success", "Success", "Success", "Success", "Success"]);
+    expect(first.results?.map(r => r.status)).toEqual(Array(10).fill("Success"));
     const second = await migrator().migrateToLatest();
     expect(second.error).toBeUndefined();
     expect(second.results).toEqual([]);
@@ -152,6 +152,16 @@ describe.skipIf(!url)("PostgreSQL: migrations and the store", () => {
       { action: "feed.switch", actor_id: null, actor_role: "admin", target_id: "gbd", after: { source: "gencloud", org: "gbd" } },
       { action: "feed.switch", actor_id: null, actor_role: "senior", target_id: "sim", after: { source: "sim", org: "gbd" } },
     ]);
+  });
+
+  it("records the signed-in Domain ID beside the role and person the change was made as", async () => {
+    const store = postgresStore(db, { foldMs: 20, importDir: null });
+    await db.insertInto("person").values({ person_id: "tl1", org_id: "commercial", name: "Team Lead One" }).execute();
+    const acw = (await store.loadRules()).find(r => r.id === "acw")!;
+    acw.thr += 7; store.ruleChanged(acw, { role: "tl", who: "tl1", domainId: "AG99999" });
+    await store.flush();
+    const row = await db.selectFrom("audit_event").select(["actor_id", "actor_role", "actor_domain_id"]).where("action", "=", "rule.change").where("target_id", "=", "acw").orderBy("audit_id", "desc").executeTakeFirstOrThrow();
+    expect(row).toEqual({ actor_id: "tl1", actor_role: "tl", actor_domain_id: "AG99999" });
   });
 
   // ---- Phase 1: the queue map, people, queues, subscriptions and the org on screen ----
@@ -251,16 +261,16 @@ describe.skipIf(!url)("PostgreSQL: migrations and the store", () => {
   it("keeps desktop-alert subscriptions and the org on screen", async () => {
     const store = postgresStore(db, { importDir: null });
     const sub = { endpoint: "https://fcm.googleapis.com/fcm/send/abc", keys: { p256dh: "k", auth: "a" } };
-    store.subscriptionSaved({ sub, view: { role: "agent", who: "a1" } });
-    store.subscriptionSaved({ sub, view: { role: "tl", who: "tl1" }, userAgent: "Chrome" }); // the browser moved to another person
+    store.subscriptionSaved({ sub, domainId: "AG10001", sessionHash: "s1" });
+    store.subscriptionSaved({ sub, domainId: "AG20002", sessionHash: "s2", userAgent: "Chrome" }); // the browser moved to another person
     store.subscriptionDelivered(sub.endpoint);
-    store.subscriptionSaved({ sub: { ...sub, endpoint: `${sub.endpoint}2` }, view: { role: "agent", who: "a2" } });
+    store.subscriptionSaved({ sub: { ...sub, endpoint: `${sub.endpoint}2` }, domainId: "AG10002", sessionHash: null });
     store.subscriptionRemoved(`${sub.endpoint}2`);
     store.activeOrgChanged("specialty");
     store.activeOrgChanged("commercial");
     await store.flush();
     const boot = await store.loadBoot();
-    expect(boot.subscriptions).toEqual([{ sub, view: { role: "tl", who: "tl1" }, userAgent: "Chrome" }]);
+    expect(boot.subscriptions).toEqual([{ sub, domainId: "AG20002", sessionHash: "s2", userAgent: "Chrome" }]);
     const row = await db.selectFrom("push_subscription").select("last_success_at").executeTakeFirstOrThrow();
     expect(row.last_success_at).toBeInstanceOf(Date);
     expect(boot.activeOrg).toBe("commercial");
@@ -563,6 +573,37 @@ describe.skipIf(!url)("PostgreSQL: migrations and the store", () => {
     hold.thr = 0; store.ruleChanged(hold);
     await store.flush();
     expect((await postgresStore(db).loadRules()).find(r => r.id === "hold")!.thr).toBe(120);
+    await store.close().catch(() => {});
+  });
+
+  it("keeps sessions: reads one until it expires, notes a check, signs out and purges", async () => {
+    const store = postgresStore(db, { log: () => {} });
+    const t0 = new Date("2026-12-02T12:00:00Z");
+    const row = (hash: string, expiresAt: Date) => ({ hash, domainId: "AG12345", name: "Test Agent", createdAt: t0, expiresAt, checkedAt: t0, pwdChangedAt: new Date("2026-11-01T00:00:00Z"), ip: "10.0.0.1", userAgent: "vitest" });
+    const later = new Date(t0.getTime() + 12 * 3600_000);
+    await store.createSession(row("h-live", later));
+    expect(await store.readSessionRow("h-live", t0)).toEqual(row("h-live", later));
+    expect(await store.readSessionRow("h-live", later)).toBeNull();
+    expect(await store.readSessionRow("h-none", t0)).toBeNull();
+    const at = new Date(t0.getTime() + 300_000);
+    await store.sessionChecked("h-live", at);
+    expect((await store.readSessionRow("h-live", t0))?.checkedAt).toEqual(at);
+    const sub = (n: string, sessionHash: string | null) => ({ sub: { endpoint: `https://fcm.googleapis.com/fcm/send/${n}`, keys: { p256dh: "k", auth: "a" } }, domainId: "AG12345", sessionHash });
+    store.subscriptionSaved(sub("live", "h-live"));
+    store.subscriptionSaved(sub("other", "h-other"));
+    expect(await store.deleteSession("h-live")).toEqual([sub("live", null).sub.endpoint]);
+    expect(await store.readSessionRow("h-live", t0)).toBeNull();
+    await store.createSession(row("h-old", new Date(t0.getTime() - 1000)));
+    await store.createSession(row("h-new", later));
+    store.subscriptionSaved(sub("old", "h-old"));
+    store.subscriptionSaved(sub("new", "h-new"));
+    store.subscriptionSaved(sub("nohash", null));
+    // The expired session's subscription goes, and so do those with no session: null, or "h-other" which has none.
+    expect((await store.purgeSessions(t0)).sort()).toEqual(["nohash", "old", "other"].map(n => sub(n, null).sub.endpoint).sort());
+    const left = await db.selectFrom("app_session").select("session_hash").execute();
+    expect(left.map(r => r.session_hash)).toEqual(["h-new"]);
+    const kept = await db.selectFrom("push_subscription").select("session_hash").orderBy("session_hash").execute();
+    expect(kept.map(r => r.session_hash)).toEqual(["h-new"]);
     await store.close().catch(() => {});
   });
 

@@ -65,5 +65,5 @@ RTM Console is the real-time monitoring and escalation console for a contact-cen
 - Motion variables (`--bits-ease`, `--duration-fast`, `--duration-base`) have no token family here; their values are in the stylesheet and under Motion above.
 - Elevance Sans font files are not in the repository, so previews fall back to the system UI font. Inter loads from Google Fonts.
 - `opssup-logo.png` is in the repository folder but untracked and unused, so it was left out.
-- Components were built from source into the bundle. `Navbar`, `ContextBar`, `NudgePopup`, `ToastStack`, `ConsoleShell`, `LockScreen` and `CsvImportDialog` read the app's store and API; in previews those are replaced by stand-ins with invented sample data, and Next.js `Link` and `Image` by plain elements.
+- Components were built from source into the bundle. `Navbar`, `ContextBar`, `NudgePopup`, `ToastStack`, `ConsoleShell` and `CsvImportDialog` read the app's store and API; in previews those are replaced by stand-ins with invented sample data, and Next.js `Link` and `Image` by plain elements.
 - Border radii and the Tailwind spacing scale are compiled into the stylesheet as literal values, so editing those tokens here does not change the component previews. Colour and shadow tokens do.

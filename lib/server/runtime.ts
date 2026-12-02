@@ -1,6 +1,7 @@
-import type { FloorSource, NudgeEvent, Rule, ToastEvent, View } from "@/lib/types";
+import type { Actor, FloorSource, NudgeEvent, Rule, ToastEvent } from "@/lib/types";
 import type { ReplayEvent } from "@/lib/csv/parse";
 import { type Engine, type EngineOptions, createEngine } from "@/lib/engine/engine";
+import type { Floor } from "@/lib/engine/scope";
 import { type IncidentCounter, type IncidentSeq, incidentCounter } from "@/lib/engine/escalation";
 import type { Recorder } from "@/lib/engine/record";
 import { defaultRules } from "@/lib/engine/rules";
@@ -284,6 +285,9 @@ const sharedIncidents: IncidentCounter = incidentCounter(registry.incidentSeq);
 /** The floor on screen, if it is running. */
 const onScreen = (): Runtime | undefined => (registry.source === "gencloud" ? registry.orgs[registry.org] : registry.floors[registry.source]);
 
+/** The floor on screen for the whole server, or null when none is running. Roles are worked out from this, never from a replay. */
+export const onScreenFloor = (): Floor | null => onScreen()?.engine.S ?? null;
+
 /** Real names for the simulator: from the org's running floor, else from the roster it last delivered. */
 function realSeed(): SimSeed | undefined {
   const floor = registry.orgs[registry.org]?.engine.S;
@@ -306,6 +310,12 @@ export function liveRuntime(): Runtime {
   return rt;
 }
 
+/**
+ * The floor sign-in and every request work roles out from: the one on screen. Nothing starts the floor at boot, so
+ * the first caller does, as before sign-in (else "starting" would never end).
+ */
+export const identityFloor = (): Floor => onScreenFloor() ?? liveRuntime().engine.S;
+
 /** Which data source the floor is on. */
 export const floorSource = (): FloorSource => registry.source;
 
@@ -317,7 +327,7 @@ export const activeOrg = (): OrgId => registry.org;
  * keeps running once started, so its ledger, strikes and roster are there on the way back; a
  * simulation starts fresh each time. The org is remembered across restarts.
  */
-export function setFloorSource(source: FloorSource, org: OrgId = registry.org, by: View | null = null): Runtime {
+export function setFloorSource(source: FloorSource, org: OrgId = registry.org, by: Actor | null = null): Runtime {
   if (source === registry.source && org === registry.org) return liveRuntime();
   store().feedSwitched({ source: registry.source, org: registry.org }, { source, org }, by, new Date());
   if (registry.source === "sim" && source !== "sim") { registry.floors.sim?.stop(); delete registry.floors.sim; }

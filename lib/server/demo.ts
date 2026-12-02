@@ -51,8 +51,8 @@ export function isDemoPresenter(rt: Runtime, perms: Pick<Perms, "feed">, rec?: P
 }
 
 /**
- * Who may press the cue keys on the demo floor: an Admin, or anyone while "View as" is on (they can
- * switch to Admin anyway), so the presenter keeps the keys after switching to an agent or a leader.
+ * Who may press the cue keys on the demo floor: an Admin, or an Admin while "View as" is on (`viewAs`
+ * is true only for a signed-in Admin), so the presenter keeps the keys after switching to an agent or a leader.
  */
 export function canCue(rt: Runtime, perms: Pick<Perms, "feed">, viewAs: boolean): boolean {
   return rt.feed.kind === "demo" && (perms.feed || viewAs);

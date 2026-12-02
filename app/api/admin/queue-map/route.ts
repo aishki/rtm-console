@@ -1,7 +1,7 @@
 import { readSheets } from "@/lib/import/xlsx";
 import { mergeQueueMap, parseQueueMap } from "@/lib/import/queueMap";
 import { queueKey } from "@/lib/queueStats";
-import { authorizeFor, deny } from "@/lib/server/guard";
+import { actorOf, authorizeFor, deny } from "@/lib/server/guard";
 import { loadQueueMap, saveQueueMap } from "@/lib/server/queueMapStore";
 import { liveRuntime, restartGencloud } from "@/lib/server/runtime";
 import type { QueueMapResult } from "@/lib/types";
@@ -28,7 +28,7 @@ export async function POST(req: Request) {
 
   const before = new Set(loadQueueMap().map(r => queueKey(r.queue)));
   const merged = mergeQueueMap(loadQueueMap(), parsed.rows);
-  try { await saveQueueMap(merged, ctx.view); } catch (e) {
+  try { await saveQueueMap(merged, actorOf(ctx)); } catch (e) {
     console.error("Saving the queue map failed:", e instanceof Error ? e.message : e);
     return deny(503, "The mapping could not be saved. Nothing was changed; try again.");
   }
