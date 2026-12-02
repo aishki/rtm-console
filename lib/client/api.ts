@@ -9,7 +9,7 @@ import type { AccessView } from "@/lib/server/auth/access";
 import type { OverridePatch } from "@/lib/engine/overrides";
 import { pauseAlerts } from "./alerts";
 import { deniedOf } from "./signIn";
-import { connect, denied, disconnect, toSignIn, useConsole } from "./store";
+import { connect, denied, disconnect, loadFloor, toSignIn, useConsole } from "./store";
 
 /** A refusal from the API. `details` lists every problem when the server found several. */
 export class ApiError extends Error {
@@ -62,8 +62,8 @@ export const api = {
    */
   async setFloor(floor: FloorChoice) {
     const res = await post<{ floor: FloorChoice; feed: FeedKind | null; genesysOrg: OrgId | null; realNames: boolean; cueAgent: string | null; notice: string | null }>("/api/floor", { floor });
-    useConsole.setState({ nudge: null });
-    await connect();
+    // The old floor's data leaves the screen and the new floor shows as loading until its first snapshot.
+    await loadFloor(floor);
     return res;
   },
   /**

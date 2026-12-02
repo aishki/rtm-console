@@ -51,6 +51,8 @@ function useFeedPill() {
 function HeaderFloorSwitcher() {
   const ready = useConsole(s => s.status === "ready");
   const floor = useConsole(s => s.floor);
+  // While a chosen floor loads, the switcher already names it (and another can still be chosen).
+  const loadingFloor = useConsole(s => s.loadingFloor);
   const orgs = useConsole(s => s.orgs);
   const canPrivate = useConsole(s => s.canPrivateFloors);
   const toast = useConsole(s => s.toast);
@@ -58,7 +60,7 @@ function HeaderFloorSwitcher() {
     const res = await attempt(api.setFloor(id));
     if (res) toast("info", ...chosenMessage(res));
   };
-  return <FloorSwitcher floor={ready ? floor : null} orgs={orgs} canPrivateFloors={canPrivate} onChoose={choose} />;
+  return <FloorSwitcher floor={ready ? floor : loadingFloor} orgs={orgs} canPrivateFloors={canPrivate} onChoose={choose} />;
 }
 
 /** The signed-in person (their own name, whoever they are viewing as) and Sign out. */

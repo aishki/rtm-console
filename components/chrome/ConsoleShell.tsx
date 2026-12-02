@@ -8,6 +8,7 @@ import { connect, disconnect, useConsole } from "@/lib/client/store";
 import { TABS } from "@/lib/ui/palette";
 import { api, signOut } from "@/lib/client/api";
 import { DENIED_TEXT, type DeniedKind } from "@/lib/client/signIn";
+import { loadingText } from "@/lib/client/floorMenu";
 import { PurpleButton } from "@/components/ui/buttons";
 import { BitsLogo, CarelonLogo } from "@/components/ui/LogoLockup";
 import type { FloorChoice } from "@/lib/types";
@@ -89,6 +90,21 @@ function DeniedPage({ kind }: { kind: DeniedKind }) {
   );
 }
 
+/**
+ * Until the floor's first snapshot (at sign-in, or after choosing another floor): which floor is loading, instead of
+ * an empty page or the previous floor's data. A routine reconnect keeps the console on screen and never shows this.
+ */
+function FloorLoading() {
+  const loadingFloor = useConsole(s => s.loadingFloor);
+  return (
+    <div role="status" aria-live="polite" className="panel mx-auto mt-16 flex w-full max-w-[420px] flex-col items-center gap-3 px-7 py-8 text-center">
+      <span aria-hidden="true" className="h-7 w-7 rounded-full border-[3px] border-pale-purple border-t-purple motion-safe:animate-spin" />
+      <p className="m-0 text-base font-semibold text-strong">{loadingText(loadingFloor)}</p>
+      <p className="m-0 text-[13px] text-muted">A large floor can take a few seconds.</p>
+    </div>
+  );
+}
+
 /** Layout chrome plus the live connection. Pages render only for roles that may open them. */
 export function ConsoleShell({ children }: { children: ReactNode }) {
   const status = useConsole(s => s.status);
@@ -117,7 +133,7 @@ export function ConsoleShell({ children }: { children: ReactNode }) {
       </header>
       <main className="flex min-w-0 flex-1 flex-col gap-6 px-4 pb-10 pt-6 sm:px-8">
         {/* Nobody signed in: the store is already sending the browser to the sign-in screen. */}
-        {status !== "unauthorized" && allowed ? children : null}
+        {status === "connecting" ? <FloorLoading /> : status !== "unauthorized" && allowed ? children : null}
       </main>
       <Footer />
       <ToastStack />

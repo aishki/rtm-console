@@ -28,6 +28,8 @@ interface ConsoleState extends ConsoleData {
   genesysOrg: OrgId | null;
   /** The floor this session views, and the person's orgs (their role there; connected: the org has a token). */
   floor: FloorChoice | null;
+  /** The floor just chosen, until its first snapshot arrives (status "connecting"); null otherwise. */
+  loadingFloor: FloorChoice | null;
   orgs: InitMsg["orgs"];
   /** The viewer may open their own simulator and demo floor (real role Admin). */
   canPrivateFloors: boolean;
@@ -64,7 +66,7 @@ function whenSeen(fn: () => void): void {
 
 export const useConsole = create<ConsoleState>((set, get) => ({
   ...emptyData(),
-  status: "connecting", view: null, people: null, feed: "gencloud", realNames: false, genesysOrg: null, floor: null, orgs: [], canPrivateFloors: false, cueAgent: null, canCue: false, me: null,
+  status: "connecting", view: null, people: null, feed: "gencloud", realNames: false, genesysOrg: null, floor: null, loadingFloor: null, orgs: [], canPrivateFloors: false, cueAgent: null, canCue: false, me: null,
   toasts: [], nudge: null,
   toast(kind, title, body) {
     const id = ++toastSeq;
@@ -84,7 +86,7 @@ function apply(msg: StreamMsg) {
   const nudge = devOn("nudges") ? msg.nudges.filter(e => !init || e.n !== shownNudge).at(-1) : undefined;
   if (nudge) shownNudge = nudge.n;
   useConsole.setState(s => ({
-    status: "ready", ...mergeMsg(s, msg),
+    status: "ready", loadingFloor: null, ...mergeMsg(s, msg),
     ...(init && { view: init.view, people: init.people, feed: init.feed, realNames: init.realNames, genesysOrg: init.genesysOrg ?? null, floor: init.floor ?? null, orgs: init.orgs ?? [], canPrivateFloors: init.canPrivateFloors ?? false, cueAgent: init.cueAgent ?? null, canCue: init.canCue ?? false, me: init.me }),
     ...(nudge ? { nudge } : null),
   }));
@@ -128,7 +130,7 @@ export function toSignIn(): void {
 /** Signed in but not let onto the floor. Keep trying: every 15 seconds while it starts, every minute when not on it. */
 export function denied(kind: DeniedKind): void {
   disconnect();
-  useConsole.setState({ status: kind });
+  useConsole.setState({ status: kind, loadingFloor: null });
   retry = setTimeout(() => void connect(), kind === "no-access" ? NO_ACCESS_RETRY_MS : STARTING_RETRY_MS);
 }
 
@@ -155,6 +157,15 @@ export async function connect(): Promise<void> {
     source = null;
     retry = setTimeout(() => void connect(), CLOSED_RETRY_MS);
   };
+}
+
+/**
+ * A floor was just chosen: drop the old floor's data from view and say which floor is loading, until the new
+ * stream's first snapshot. connect() alone keeps a "ready" console as it is, so a routine reconnect does not flash.
+ */
+export function loadFloor(floor: FloorChoice): Promise<void> {
+  useConsole.setState({ status: "connecting", loadingFloor: floor, nudge: null });
+  return connect();
 }
 
 export function disconnect(): void {

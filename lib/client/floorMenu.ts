@@ -15,6 +15,11 @@ export function floorLabel(floor: FloorChoice): string {
   return `${o.name} · ${o.region}`;
 }
 
+/** What the console says while a floor loads: the floor just chosen, or (at sign-in) the floor in general. */
+export function loadingText(floor: FloorChoice | null): string {
+  return floor ? `Loading ${floorLabel(floor)}…` : "Loading the floor…";
+}
+
 /**
  * What the switcher lists: the person's orgs in ORGS order (Admins and Senior Leaders: all three), each marked
  * "Not connected" when it has no Genesys token, then, when `canPrivateFloors`, the simulator and the demo floor.
