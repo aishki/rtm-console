@@ -264,11 +264,9 @@ export async function accessRequest(
   if (me.role !== "admin") return { status: 403, body: { error: ROLE_DENIED_TEXT } };
   if (method === "GET") {
     // Nothing read yet (a failed first read at boot, say): try now rather than show empty lists.
-    if (deps.cgs && !accessCopy().loadedAt) await refreshAccess(deps.cgs);
-    const view = await accessView(deps);
     // During an outage the screen keeps working from the last good copy; with no copy at all there is nothing true to show.
-    if (deps.cgs && view.historyUnavailable && !accessCopy().loadedAt) return { status: 503, body: { error: VIEW_UNREACHABLE_TEXT } };
-    return { status: 200, body: view };
+    if (deps.cgs && !accessCopy().loadedAt && !(await refreshAccess(deps.cgs))) return { status: 503, body: { error: VIEW_UNREACHABLE_TEXT } };
+    return { status: 200, body: await accessView(deps) };
   }
   const r = await changeAccess(method === "POST" ? "grant" : "revoke", body.role as AccessRole, body.domainId, me, deps);
   return r.status === 200 ? { status: 200, body: r.lists } : { status: r.status, body: { error: r.error } };

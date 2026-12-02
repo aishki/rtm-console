@@ -363,6 +363,13 @@ describe("the access route", () => {
     const cgs = fakeCgsOne({ admins: ["AG11111"] });
     cgs.down = true;
     expect(await accessRequest("GET", me(), {}, { cgs, cgsAuth: people() })).toEqual({ status: 503, body: { error: VIEW_UNREACHABLE_TEXT } });
+    // Strict before the first read: the lists failing is enough, even when the history could be read.
+    cgs.down = false;
+    const members = vi.spyOn(cgs, "members").mockRejectedValueOnce(new Error("down"));
+    const history = vi.spyOn(cgs, "history");
+    expect(await accessRequest("GET", me(), {}, { cgs, cgsAuth: people() })).toEqual({ status: 503, body: { error: VIEW_UNREACHABLE_TEXT } });
+    expect(history).not.toHaveBeenCalled();
+    members.mockRestore();
     // It reads now when it can, rather than show empty lists.
     cgs.down = false;
     const r = await accessRequest("GET", me(), {}, { cgs, cgsAuth: people() });
