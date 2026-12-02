@@ -112,6 +112,26 @@ describe("parseEnv", () => {
   });
 });
 
+describe("CGSONE access settings", () => {
+  const PROD = { APP_ENV: "production", PERSISTENCE_MODE: "postgres", DATABASE_URL: "postgres://u:p@h/db" };
+  it("accepts a MongoDB connection string only", () => {
+    expect(paths({ ...BASE, MONGODB_URI_CGSONE: "not-a-uri" })).toEqual(["MONGODB_URI_CGSONE"]);
+    expect(paths({ ...BASE, MONGODB_URI_CGSONE: "" })).toEqual(["MONGODB_URI_CGSONE"]);
+    expect(paths({ ...BASE, MONGODB_URI_CGSONE: "mongodb+srv://u:p@h/db" })).toEqual([]);
+  });
+  it("holds the URI to the TLS policy outside development and test", () => {
+    expect(problems({ ...PROD, MONGODB_URI_CGSONE: "mongodb+srv://u:p@h/db?tls=false" })).toEqual(["MONGODB_URI_CGSONE must not turn off TLS checks outside development or test"]);
+    expect(paths({ ...BASE, MONGODB_URI_CGSONE: "mongodb+srv://u:p@h/db?tls=false" })).toEqual([]);
+  });
+  it("refuses a too-short URI", () => {
+    expect(problems({ ...BASE, MONGODB_URI_CGSONE: "mongodb://h/d" })).toEqual(["MONGODB_URI_CGSONE must be at least 20 characters"]);
+  });
+  it("requires the URI to name the database", () => {
+    expect(problems({ ...BASE, MONGODB_URI_CGSONE: "mongodb+srv://user:secret@cluster.example.net" })).toEqual(["MONGODB_URI_CGSONE must name the database, e.g. .../cgsone"]);
+    expect(paths({ ...BASE, MONGODB_URI_CGSONE: "mongodb+srv://user:secret@cluster.example.net/cgsone?retryWrites=true" })).toEqual([]);
+  });
+});
+
 describe("CGSAuth sign-in settings", () => {
   it("accepts a MongoDB connection string only", () => {
     expect(paths({ ...BASE, MONGODB_URI_CGSAUTH: "not-a-uri" })).toEqual(["MONGODB_URI_CGSAUTH"]);

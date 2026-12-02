@@ -68,6 +68,8 @@ const fields = {
   RTM_ADMIN_SECRET: secret(16).optional(),
   /** The CGSAuth database, read to check Domain ID and password at sign-in. Unset = sign-in is unavailable. */
   MONGODB_URI_CGSAUTH: mongoUrl().optional(),
+  /** The CGSONE database, where RTM's access groups (rtmadmins, rtmseniors) and their change log live. Unset = access is managed in server settings. */
+  MONGODB_URI_CGSONE: mongoUrl().optional(),
   /** Comma-separated Domain IDs that sign in as Admin and as Senior Leader. Malformed entries are ignored (see idList). */
   RTM_ADMIN_IDS: text().optional(),
   RTM_SENIOR_IDS: text().optional(),
@@ -166,13 +168,14 @@ const serverSchema = z.object(fields).superRefine((v, ctx) => {
   }
   checkDatabase(raw, v.PERSISTENCE_MODE === "postgres", add);
   checkTls(v, add);
-  if (v.MONGODB_URI_CGSAUTH && !SAFE_ENVS.includes(v.APP_ENV)) {
-    const problem = mongoTlsProblem(v.MONGODB_URI_CGSAUTH);
-    if (problem) add({ path: "MONGODB_URI_CGSAUTH", message: problem });
-  }
-
-  if (v.MONGODB_URI_CGSAUTH && !mongoDbName(v.MONGODB_URI_CGSAUTH)) {
-    add({ path: "MONGODB_URI_CGSAUTH", message: "must name the database, e.g. .../cgsauth" });
+  for (const key of ["MONGODB_URI_CGSAUTH", "MONGODB_URI_CGSONE"] as const) {
+    const uri = v[key];
+    if (!uri) continue;
+    if (!SAFE_ENVS.includes(v.APP_ENV)) {
+      const problem = mongoTlsProblem(uri);
+      if (problem) add({ path: key, message: problem });
+    }
+    if (!mongoDbName(uri)) add({ path: key, message: `must name the database, e.g. .../${key === "MONGODB_URI_CGSAUTH" ? "cgsauth" : "cgsone"}` });
   }
 
   const oauth = ["GENCLOUD_CLIENT_ID", "GENCLOUD_CLIENT_SECRET"];
