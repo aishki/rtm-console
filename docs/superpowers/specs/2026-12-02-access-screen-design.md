@@ -87,7 +87,18 @@ Add: Domain ID (normalised as at sign-in) and a role; the name appears after a s
 
 ### Migration of today's settings
 
-On deploy, an Admin adds the current `RTM_ADMIN_IDS` / `RTM_SENIOR_IDS` people on the screen (or a one-off script `tools/access/seed.ts` copies them into the groups, writing role-grant rows with `approvedBy: "seed"`). Then `RTM_SENIOR_IDS` is removed and `RTM_ADMIN_IDS` is cut down to the emergency fallback.
+No seed script. On the first deploy the current `RTM_ADMIN_IDS` people are fallback Admins; one of them adds every Admin and Senior Leader on the Access screen (each add is logged in cgsone). Then `RTM_SENIOR_IDS` is removed and `RTM_ADMIN_IDS` is cut down to the emergency fallback (normally one or two IDs).
+
+### Builder's calls (2 December 2026)
+
+- **Loading:** the server keeps one process (backlog item 16), so the shared in-memory copy is the source for every request. At start-up, after `boot()`, the server waits for the first CGSONE read for up to **5 s** before starting org floors, then refreshes every 60 s on a timer (unref'd). `accessLists()` stays synchronous. Nothing role-related is saved in a session (roles are worked out per request), so the few seconds before the first read only affect requests made in them.
+- **Guards read fresh:** before a remove, the server re-reads the group from CGSONE and checks the last-Admin rule against that, not the cache.
+- **A missing group document means no members** (it is created by the first grant, with an upsert); a failed read is an error and keeps the last good copy.
+- **Writes match cgsone's Mongoose documents:** set `updatedAt` on every change and `createdAt` with `$setOnInsert`; retry once on a duplicate-key error from a racing upsert.
+- **Member spellings:** members are normalised (trimmed, upper-cased) when read; a remove `$pull`s every case spelling of the ID, as CIAP does.
+- **Status codes** stay as in the API table (403 fallback Admin, 409 duplicate / last Admin). An Admin may remove themselves while another Admin remains, and fallback Admins count as "another Admin" — this deliberately differs from CIAP, which refuses self-removal.
+- **CGSONE not set** (`managedIn: "settings"`): the Access tab is shown read-only with the fallback Admins; `POST` / `DELETE` answer 503 "Access is managed in server settings until CGS One is connected."
+- **Names:** a person with no active CGSAuth account (for example someone who has left) is shown by Domain ID only.
 
 ## Constraints
 
