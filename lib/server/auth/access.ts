@@ -1,6 +1,7 @@
 import { AccessApplyError, AccessLogError, GROUP, cgsOne, type AccessRole, type CgsOne, type GrantRow } from "./cgsone";
 import type { CgsAuth } from "./cgsauth";
 import { normalizeDomainId } from "./domainId";
+import { accessLock } from "./accessLock";
 import { fallbackAdmins } from "./fallback";
 import type { Me } from "./sessions";
 
@@ -77,6 +78,7 @@ export const LAST_ADMIN_TEXT = "There must always be at least one Admin.";
 /** The membership write failed after the change was logged: it may or may not have taken effect. */
 export const APPLY_UNCERTAIN_TEXT = "This change was recorded but may not have been applied. Reload the page to check.";
 export const ROLE_DENIED_TEXT = "Your role does not allow this action.";
+export const ACCESS_LOCKED_TEXT = "Adding and removing people is limited to designated access managers.";
 const INVALID_ID_TEXT = "Enter a Domain ID: two letters and five digits.";
 const INVALID_ROLE_TEXT = "Choose Admin or Senior Leader.";
 const FALLBACK_TEXT = "This Admin is set in server settings and cannot be removed here.";
@@ -217,6 +219,7 @@ export async function changeAccess(
   deps: AccessDeps,
 ): Promise<{ status: 200; lists: AccessView } | Refusal> {
   const { cgs } = deps;
+  if (!mayChangeAccess(me)) return { status: 403, error: ACCESS_LOCKED_TEXT };
   if (!cgs) return { status: 503, error: SETTINGS_TEXT };
   if (!isAccessRole(role)) return { status: 400, error: INVALID_ROLE_TEXT };
   const id = normalizeDomainId(domainId);
@@ -270,20 +273,29 @@ async function applyChange(
   return { status: 200, lists: await accessView(deps, refreshed ? undefined : { op, role, id }) };
 }
 
+/** Whether `me` may add and remove people: every Admin, or while access is locked only the named managers (accessLock). */
+export function mayChangeAccess(me: Me): boolean {
+  const lock = accessLock();
+  return !lock.locked || lock.managers.has(me.domainId);
+}
+
+/** What the Access screen is sent: the lists, and whether this Admin may add and remove people. */
+export type AccessPage = AccessView & { canChange: boolean };
+
 /** /api/access for a signed-in person: Admins only, on their real role (never the one they view as). */
 export async function accessRequest(
   method: "GET" | "POST" | "DELETE",
   me: Me,
   body: Record<string, unknown>,
   deps: AccessDeps,
-): Promise<{ status: number; body: AccessView | { error: string } }> {
+): Promise<{ status: number; body: AccessPage | { error: string } }> {
   if (me.role !== "admin") return { status: 403, body: { error: ROLE_DENIED_TEXT } };
   if (method === "GET") {
     // Nothing read yet (a failed first read at boot, say): try now rather than show empty lists.
     // During an outage the screen keeps working from the last good copy; with no copy at all there is nothing true to show.
     if (deps.cgs && !accessCopy().loadedAt && !(await refreshAccess(deps.cgs))) return { status: 503, body: { error: VIEW_UNREACHABLE_TEXT } };
-    return { status: 200, body: await accessView(deps) };
+    return { status: 200, body: { ...(await accessView(deps)), canChange: mayChangeAccess(me) } };
   }
   const r = await changeAccess(method === "POST" ? "grant" : "revoke", body.role as AccessRole, body.domainId, me, deps);
-  return r.status === 200 ? { status: 200, body: r.lists } : { status: r.status, body: { error: r.error } };
+  return r.status === 200 ? { status: 200, body: { ...r.lists, canChange: mayChangeAccess(me) } } : { status: r.status, body: { error: r.error } };
 }

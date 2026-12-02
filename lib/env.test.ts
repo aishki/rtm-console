@@ -192,6 +192,13 @@ describe("CGSAuth sign-in settings", () => {
     expect(idList("")).toEqual(new Set());
   });
 
+  it("reads the access lock as true or false, and the managers as a Domain ID list", () => {
+    expect(paths({ ...BASE, RTM_ACCESS_LOCKED: "true", RTM_ACCESS_MANAGERS: "AG12345, ag54321" })).toEqual([]);
+    expect(paths({ ...BASE, RTM_ACCESS_LOCKED: "false" })).toEqual([]);
+    expect(paths({ ...BASE, RTM_ACCESS_LOCKED: "1" })).toEqual(["RTM_ACCESS_LOCKED"]);
+    expect(paths({ ...BASE, RTM_ACCESS_LOCKED: "yes" })).toEqual(["RTM_ACCESS_LOCKED"]);
+  });
+
   it("allows a support link that is https: or mailto: only", () => {
     expect(paths({ ...BASE, NEXT_PUBLIC_SUPPORT_URL: "javascript:alert(1)" })).toEqual(["NEXT_PUBLIC_SUPPORT_URL"]);
     expect(paths({ ...BASE, NEXT_PUBLIC_SUPPORT_URL: "https://example.com/help" })).toEqual([]);
