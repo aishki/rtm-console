@@ -1,0 +1,36 @@
+import { describe, expect, it } from "vitest";
+import { TABS } from "@/lib/ui/palette";
+import { PERMS } from "@/lib/engine/scope";
+import { canRemove, historyLine, nameOrId, whenText } from "./accessText";
+
+const row = { action: "grant" as const, role: "senior" as const, targetDomainId: "AG34567", targetName: "Cy Lim", approvedBy: "AG23456", approvedByName: "Ben Cruz", approvedAt: "2026-12-02T14:05:00Z" };
+
+describe("access text", () => {
+  it("words grants and removals, falling back to Domain IDs", () => {
+    expect(historyLine(row)).toBe("Ben Cruz granted Senior Leader to Cy Lim");
+    expect(historyLine({ ...row, action: "revoke", role: "admin", targetName: null, approvedByName: null })).toBe("AG23456 removed Admin from AG34567");
+  });
+  it("formats the time", () => {
+    expect(whenText(row.approvedAt, "UTC")).toBe("2 Dec 2026 14:05");
+    expect(whenText("nonsense")).toBe("nonsense");
+  });
+  it("names fall back to the id", () => {
+    expect(nameOrId(null, "AG1")).toBe("AG1");
+    expect(nameOrId(" ", "AG1")).toBe("AG1");
+  });
+  it("only cgsone people are removable, and not when managed in settings", () => {
+    expect(canRemove({ domainId: "A", name: null, source: "cgsone" }, "cgsone")).toBe(true);
+    expect(canRemove({ domainId: "A", name: null, source: "settings" }, "cgsone")).toBe(false);
+    expect(canRemove({ domainId: "A", name: null, source: "cgsone" }, "settings")).toBe(false);
+  });
+});
+
+describe("Access tab permissions", () => {
+  it("is for Admins only, and every role's first tab is unchanged", () => {
+    expect(TABS.some(t => t.id === "access" && t.href === "/access")).toBe(true);
+    for (const [role, p] of Object.entries(PERMS)) expect(p.tabs.includes("access")).toBe(role === "admin");
+    expect(PERMS.admin.tabs[0]).toBe("console");
+    expect(PERMS.senior.tabs[0]).toBe("dash");
+    expect(PERMS.agent.tabs[0]).toBe("myview");
+  });
+});

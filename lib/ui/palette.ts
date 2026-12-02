@@ -49,4 +49,5 @@ export const TABS: { id: TabId; label: string; href: string }[] = [
   { id: "dash", label: "Dashboards", href: "/dashboards" },
   { id: "rules", label: "Rules Engine", href: "/rules" },
   { id: "ledger", label: "Instance Ledger", href: "/ledger" },
+  { id: "access", label: "Access", href: "/access" },
 ];

@@ -9,7 +9,7 @@ export type RuleType = "duration" | "event" | "ratio" | "queue" | "system";
 export type RuleId =
   | "acw" | "auxp" | "ovbrk" | "offl" | "long" | "hold" | "outb"
   | "short" | "adh" | "xfer" | "cq" | "sl" | "aband" | "gnr";
-export type TabId = "console" | "myview" | "dash" | "rules" | "ledger";
+export type TabId = "console" | "myview" | "dash" | "rules" | "ledger" | "access";
 export type ToastKind = "warn" | "crit" | "esc" | "info";
 /** Which adapter feeds a floor: the real Gencloud feed, the simulator, or a replayed export. */
 export type FeedKind = "gencloud" | "sim" | "csv" | "demo";

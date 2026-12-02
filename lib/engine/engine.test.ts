@@ -517,7 +517,7 @@ describe("scoping", () => {
 
   it("matches the permission table", () => {
     const row = (r: keyof typeof PERMS) => { const p: Partial<(typeof PERMS)[typeof r]> = { ...PERMS[r] }; delete p.desc; return p; };
-    expect(row("admin")).toEqual({ tabs: ["console", "dash", "rules", "ledger"], rulesEdit: true, invAct: true, export: true, ackAll: true, ir: true, replay: true, feed: true, mapping: true });
+    expect(row("admin")).toEqual({ tabs: ["console", "dash", "rules", "ledger", "access"], rulesEdit: true, invAct: true, export: true, ackAll: true, ir: true, replay: true, feed: true, mapping: true });
     expect(row("senior")).toEqual({ tabs: ["dash"], rulesEdit: false, invAct: false, export: false, ackAll: false, ir: false, replay: false, feed: false, mapping: false });
     expect(row("mgr")).toEqual({ tabs: ["console", "dash", "rules", "ledger"], rulesEdit: true, invAct: true, export: true, ackAll: false, ir: true, replay: true, feed: false, mapping: false });
     expect(row("tl")).toEqual({ tabs: ["console", "dash", "ledger"], rulesEdit: false, invAct: false, export: false, ackAll: false, ir: false, replay: false, feed: false, mapping: false });
