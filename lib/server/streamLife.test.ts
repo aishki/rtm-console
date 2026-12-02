@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { RECHECK_MS } from "./auth/sessions";
-import { STREAM_JITTER_MS, endStreamWhen, streamLifetimeMs } from "./streamLife";
+import { FLOOR_SWITCH_SPREAD_MS, STREAM_JITTER_MS, endStreamWhen, streamLifetimeMs } from "./streamLife";
 
 afterEach(() => vi.useRealTimers());
 
@@ -40,7 +40,45 @@ describe("endStreamWhen", () => {
     const floor = floorWatch();
     endStreamWhen(end, { lifetimeMs: 1000, watchFloor: floor.watch });
     floor.change();
+    vi.advanceTimersByTime(FLOOR_SWITCH_SPREAD_MS);
     expect(end).toHaveBeenCalledTimes(1);
+  });
+
+  it("ends after a random delay when the floor changes", () => {
+    vi.useFakeTimers();
+    const end = vi.fn();
+    const floor = floorWatch();
+    endStreamWhen(end, { lifetimeMs: 100_000, watchFloor: floor.watch, floorDelay: () => 9000 });
+    floor.change();
+    vi.advanceTimersByTime(8999);
+    expect(end).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
+    expect(end).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(200_000);
+    expect(end).toHaveBeenCalledTimes(1);
+  });
+
+  it("spreads the floor-switch end over 15 seconds by default", () => {
+    expect(FLOOR_SWITCH_SPREAD_MS).toBe(15_000);
+    vi.useFakeTimers();
+    const end = vi.fn();
+    const floor = floorWatch();
+    endStreamWhen(end, { lifetimeMs: 100_000, watchFloor: floor.watch });
+    floor.change();
+    vi.advanceTimersByTime(FLOOR_SWITCH_SPREAD_MS);
+    expect(end).toHaveBeenCalledTimes(1);
+  });
+
+  it("stop cancels a pending floor-switch end", () => {
+    vi.useFakeTimers();
+    const end = vi.fn();
+    const floor = floorWatch();
+    const stop = endStreamWhen(end, { lifetimeMs: 100_000, watchFloor: floor.watch, floorDelay: () => 9000 });
+    floor.change();
+    stop();
+    vi.advanceTimersByTime(200_000);
+    expect(end).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
   });
 
   it("stops the timer and the floor watch when the stream closes first", () => {

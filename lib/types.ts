@@ -236,8 +236,10 @@ export interface TickMsg {
   org?: Team[];
   /** init: the whole scoped ledger (newest first). tick: only changed or new instances. */
   ledger: Instance[];
-  /** Every queue's call counts, same for every viewer (queue numbers are floor-visible to all leaders). When changed. */
+  /** Every queue's call counts (the same for every viewer). Only for roles with the Console tab: on a snapshot and after a roster reload; otherwise `queuesChanged`. */
   queues?: Record<string, QueueCounts>;
+  /** Only the queues whose counts changed since this connection's last message; the browser merges them into the `queues` it has. */
+  queuesChanged?: Record<string, QueueCounts>;
   /** Queue name to the ids of the viewer's agents in it. Sent on a snapshot and whenever the roster reloads; otherwise left out. */
   members?: Record<string, number[]>;
   /** Each of the viewer's agents' Team Lead and Manager, by uid. Sent with `members`. */

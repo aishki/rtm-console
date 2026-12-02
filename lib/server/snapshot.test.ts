@@ -2,14 +2,23 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { teamLines } from "@/lib/feed/teamLines";
 import path from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import * as shared from "./tickShared";
 import { createEngine } from "@/lib/engine/engine";
 import type { Team, View } from "@/lib/types";
 import type { Runtime } from "./runtime";
 import { queueMapRev, saveQueueMap } from "./queueMapStore";
 import { memoryStore } from "@/lib/store/memory";
 import { type Since, initIdentity, initMsg, newSent, tickMsg } from "./snapshot";
+import { emptyData, mergeMsg } from "@/lib/client/merge";
 import { canViewAs } from "./session";
+import { peopleFor } from "@/lib/engine/scope";
+
+// Real implementations, wrapped so a test can see whether a snapshot used the per-batch indexes.
+vi.mock("./tickShared", async orig => {
+  const m = await orig<typeof import("./tickShared")>();
+  return { ...m, incidentsPrint: vi.fn(m.incidentsPrint), agentByUid: vi.fn(m.agentByUid), incidentsByAgent: vi.fn(m.incidentsByAgent) };
+});
 
 const ORG: Team[] = [
   { team: "Team Alpha", tl: "Rina Velasco", mgr: "Ava Santiago", lob: "PAP Intake" },
@@ -107,6 +116,59 @@ describe("tickMsg queue data", () => {
   });
 });
 
+describe("tickMsg queues", () => {
+  /** A connection with its snapshot, and the engine's queues set to known numbers. */
+  function conn(view: View) {
+    const s = setup();
+    const counts = (n: number) => ({ waiting: n, oldest: 0, answered: n, abandoned: 0, offered: n }) as unknown as NonNullable<typeof s.engine.S.queues>[string];
+    s.engine.S.queues = { Alpha: counts(1), Bravo: counts(2), Charlie: counts(3) };
+    const sent = newSent();
+    const first = tickMsg(s.rt, view, null, { toasts: [], nudges: [] }, sent);
+    let since = s.now();
+    const next = () => { const m = tickMsg(s.rt, view, since, { toasts: [], nudges: [] }, sent); since = s.now(); return m; };
+    return { ...s, counts, first, next };
+  }
+
+  it("sends no queues to agents or Senior Leaders", () => {
+    const { rt } = setup();
+    for (const view of [{ role: "agent", who: "u-amara" }, { role: "senior", who: null }] as View[]) {
+      const m = tickMsg(rt, view, null, BATCH, newSent());
+      expect(m.queues).toBeUndefined();
+      expect(m.queuesChanged).toBeUndefined();
+    }
+  });
+
+  it("sends a leader all queues on a snapshot, then only those that changed", () => {
+    const { first, next, engine, counts } = conn({ role: "tl", who: "lead:Rina Velasco" });
+    expect(Object.keys(first.queues!)).toEqual(["Alpha", "Bravo", "Charlie"]);
+    const quiet = next();
+    expect(quiet.queues).toBeUndefined();
+    expect(quiet.queuesChanged).toBeUndefined();
+    engine.S.queues = { ...engine.S.queues, Bravo: counts(9) };
+    const m = next();
+    expect(m.queues).toBeUndefined();
+    expect(m.queuesChanged).toEqual({ Bravo: counts(9) });
+    expect(next().queuesChanged).toBeUndefined();
+  });
+
+  it("resends all queues when a queue disappears", () => {
+    const { next, engine } = conn(ADMIN);
+    const { Bravo: _gone, ...rest } = engine.S.queues!;
+    engine.S.queues = rest;
+    const m = next();
+    expect(Object.keys(m.queues!)).toEqual(["Alpha", "Charlie"]);
+    const merged = mergeMsg({ ...emptyData(), queues: { Alpha: rest.Alpha, Bravo: _gone, Charlie: rest.Charlie } }, JSON.parse(JSON.stringify(m)));
+    expect(Object.keys(merged.queues)).toEqual(["Alpha", "Charlie"]);
+    expect(next().queues).toBeUndefined();
+  });
+
+  it("resends all queues after a roster reload", () => {
+    const { next, engine } = conn(ADMIN);
+    engine.ingest.onRoster({ org: ORG, agents: AGENTS, people: teamLines(ORG, AGENTS, "") });
+    expect(Object.keys(next().queues!)).toEqual(["Alpha", "Bravo", "Charlie"]);
+  });
+});
+
 describe("tickMsg deltas for one connection", () => {
   /** A connection that has had its snapshot, as the stream route keeps it. */
   function connected() {
@@ -192,5 +254,102 @@ describe("tickMsg on the demo floor", () => {
     expect(tickMsg(demoRt(rt), { role: "tl", who: null }, null, batch).nudges).toEqual([]);
     expect(tickMsg({ ...rt, feed: { kind: "sim" } } as unknown as Runtime, ADMIN, null, batch).nudges).toEqual([]);
     expect(tickMsg({ ...rt, feed: { kind: "sim" } } as unknown as Runtime, ADMIN, null, batch).toasts.map(t => t.n)).toEqual([2]);
+  });
+});
+
+describe("tickMsg ledger and incidents across ticks", () => {
+  function floor() {
+    const s = setup();
+    const rt = { ...s.rt, feed: { kind: "sim" }, pendingNudge: () => null } as unknown as Runtime;
+    const { engine } = s;
+    const tl = peopleFor(engine.S, "tl").find(p => p.name === "Rina Velasco")!;
+    const views: View[] = [{ role: "tl", who: tl.key }, { role: "agent", who: "u-amara" }, { role: "agent", who: "u-bea" }];
+    const conns = views.map(view => ({ view, sent: newSent(), since: null as Since | null }));
+    for (const c of conns) { initMsg(rt, c.view, ME, c.sent); c.since = s.now(); }
+    /** One engine second, then each connection's message for it. */
+    const step = () => { engine.ingest.onHeartbeat(); engine.tick(); const batch = { toasts: [], nudges: [] }; const out = conns.map(c => tickMsg(rt, c.view, c.since, batch, c.sent)); conns.forEach(c => (c.since = s.now())); return out; };
+    return { ...s, step };
+  }
+
+  it("an old call-out acked now reaches its viewers", () => {
+    const { engine, step } = floor();
+    engine.ingest.onAgentState({ uid: "u-amara", state: "acw" });
+    for (let i = 0; i < 125; i++) step();
+    const old = engine.S.ledger.find(r => r.agentId === "u-amara" && r.status === "open");
+    expect(old).toBeDefined();
+    for (let i = 0; i < 100; i++) step();
+    engine.ack(old!.n);
+    const [tl, amara, bea] = step();
+    expect(tl.ledger!.find(r => r.n === old!.n)).toMatchObject({ status: "acked" });
+    expect(amara.ledger!.find(r => r.n === old!.n)).toMatchObject({ status: "acked" });
+    expect(bea.ledger!.some(r => r.n === old!.n)).toBe(false);
+  });
+
+  it("an incident moving to Investigating is sent", () => {
+    const { engine, step } = floor();
+    engine.ingest.onAgentState({ uid: "u-amara", state: "acw" });
+    for (let k = 0; k < 3; k++) { for (let i = 0; i < 125; i++) step(); engine.ingest.onAgentState({ uid: "u-amara", state: "avail" }); step(); engine.ingest.onAgentState({ uid: "u-amara", state: "acw" }); }
+    expect(engine.S.incidents).toHaveLength(1);
+    expect(step().every(m => m.incidents === undefined)).toBe(true);
+    const count = engine.S.incidents.length;
+    engine.invAction(engine.S.incidents[0].inc, "start", undefined, { role: "admin", who: null });
+    expect(engine.S.incidents).toHaveLength(count);
+    const [tl, amara, bea] = step();
+    expect(tl.incidents![0].status).toBe("Investigating");
+    expect(amara.incidents![0].status).toBe("Investigating");
+    expect(bea.incidents).toBeUndefined();
+  });
+});
+
+describe("a reset counts as a roster change", () => {
+  it("a leader's next tick carries the full queues and org", async () => {
+    const { simFloor } = await import("./streamHarness");
+    const { sinceNow } = await import("./snapshot");
+    const { rt, second } = simFloor({ agents: 32, seconds: 60, seed: 1 });
+    const view: View = { role: "admin", who: null };
+    const sent = newSent();
+    tickMsg(rt, view, null, second(), sent);
+    const since = sinceNow(rt);
+    rt.engine.reset({ t: 9 * 3600 });
+    rt.engine.S.queues = { Q1: { waiting: 2 } as never };
+    const msg = tickMsg(rt, view, since, second(), sent);
+    expect(msg.queues).toEqual(rt.engine.S.queues);
+    expect(msg.org).toEqual([]);
+    expect(msg.agents).toBeDefined();
+    expect(msg.members).toEqual({});
+  });
+});
+
+describe("an agent view without a person", () => {
+  it("sees nothing, in a snapshot and in a tick", async () => {
+    const { simFloor } = await import("./streamHarness");
+    const { sinceNow } = await import("./snapshot");
+    const { rt, second } = simFloor({ agents: 32, seconds: 600, seed: 1 });
+    const view: View = { role: "agent", who: null };
+    const S = rt.engine.S;
+    expect(S.ledger.some(r => r.isFloor)).toBe(true);
+    const b = second();
+    for (const since of [null, { ...sinceNow(rt), rev: 0 }]) {
+      const msg = tickMsg(rt, view, since, b, newSent());
+      expect(msg.ledger).toEqual([]);
+      expect(msg.agents ?? []).toEqual([]);
+      expect(msg.incidents ?? []).toEqual([]);
+    }
+  });
+});
+
+describe("a first snapshot", () => {
+  it("skips the per-batch whole-floor work, and the first tick after it sends no incidents", () => {
+    const { rt, now } = setup();
+    const spies = [shared.incidentsPrint, shared.agentByUid, shared.incidentsByAgent] as unknown as { mockClear(): void; mock: { calls: unknown[] } }[];
+    for (const view of [ADMIN, { role: "agent", who: "u-amara" }] as View[]) {
+      spies.forEach(f => f.mockClear());
+      const sent = newSent();
+      const snap = tickMsg(rt, view, null, { toasts: [], nudges: [] }, sent);
+      expect(spies.map(f => f.mock.calls.length)).toEqual([0, 0, 0]);
+      if (view.role === "agent") expect(snap.agents?.map(a => a.id)).toEqual([0]);
+      const tick = tickMsg(rt, view, now(), { toasts: [], nudges: [] }, sent);
+      expect(tick.incidents).toBeUndefined();
+    }
   });
 });

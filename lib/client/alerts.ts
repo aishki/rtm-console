@@ -20,7 +20,10 @@ const subscribe = (fn: () => void) => { listeners.add(fn); return () => { listen
 export const useAlertState = (): AlertState => useSyncExternalStore(subscribe, alertState, () => "unsupported");
 
 let ready: Promise<ServiceWorkerRegistration> | null = null;
-const worker = () => (ready ??= navigator.serviceWorker.register("/sw.js").then(() => navigator.serviceWorker.ready));
+const worker = () => (ready ??= navigator.serviceWorker.register("/sw.js").then(() => navigator.serviceWorker.ready).catch(e => {
+  ready = null; // a failed registration is tried again on the next sync
+  throw e;
+}));
 
 const base64Url = (buf: ArrayBuffer | null) => (buf ? btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "") : "");
 

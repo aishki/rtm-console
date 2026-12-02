@@ -467,6 +467,17 @@ describe("scoping", () => {
     expect(inScope(e.S, agentV, L.find(r => r.isFloor)!)).toBe(false);
   });
 
+  it("shows an agent view without a person nothing", () => {
+    const { e } = floor();
+    const nobody: View = { role: "agent", who: null };
+    const floorCall = e.S.ledger.find(r => r.isFloor)!;
+    expect(inScope(e.S, nobody, floorCall)).toBe(false);
+    expect(scopeLedger(e.S, nobody, e.S.ledger)).toEqual([]);
+    expect(scopeAgents(e.S, nobody)).toEqual([]);
+    expect(scopeIncidents(e.S, nobody, e.S.incidents)).toEqual([]);
+    expect(canAck(e.S, nobody, floorCall)).toBe(false);
+  });
+
   it("scopes incidents", () => {
     const { e } = floor();
     expect(scopeIncidents(e.S, admin, e.S.incidents)).toHaveLength(4);
@@ -676,11 +687,11 @@ describe("queue membership and per-queue counts", () => {
     e.ingest.onRoster({ org: ORG, agents: ROSTER, people: teamLines(ORG, ROSTER, "") });
     expect(e.S.rosterRev).toBe(first + 1);
     e.reset({ t: 0 });
-    expect(e.S.rosterRev).toBe(first + 1);
+    expect(e.S.rosterRev).toBe(first + 2);
     expect(e.S.members).toEqual({});
     expect(e.S.queues).toEqual({});
     e.ingest.onRoster({ org: ORG, agents: ROSTER, people: teamLines(ORG, ROSTER, "") });
-    expect(e.S.rosterRev).toBe(first + 2);
+    expect(e.S.rosterRev).toBe(first + 3);
   });
 
   it("stores per-queue counts with the floor numbers", () => {

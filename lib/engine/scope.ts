@@ -38,7 +38,7 @@ export function leadersOf(people: People, uid: string): { tl: Person | null; mgr
 function inSpan(people: People, v: View, uid: string): boolean {
   if (v.role === "tl") return people[uid]?.supervisor === v.who;
   if (v.role === "mgr") return !!v.who && chainAbove(people, uid).includes(v.who);
-  if (v.role === "agent") return uid === v.who;
+  if (v.role === "agent") return !!v.who && uid === v.who;
   return true;
 }
 
@@ -55,7 +55,7 @@ export function scopeTeams(f: Floor, v: View): Team[] {
 }
 /** Queue and floor call-outs are visible to every leader role; agents only see their own. */
 export function inScope(f: Floor, v: View, r: Pick<Instance, "agentId" | "isFloor">): boolean {
-  if (v.role === "agent") return r.agentId === v.who;
+  if (v.role === "agent") return !!v.who && r.agentId === v.who;
   if (r.isFloor) return true;
   return r.agentId !== null && inSpan(f.people, v, r.agentId);
 }
@@ -110,7 +110,7 @@ export const teamOf = (org: Team[], team: string): Team => org.find(x => x.team 
 
 /** Leaders acknowledge in-span call-outs from the Console; agents acknowledge their own nudges. */
 export function canAck(f: Floor, v: View, r: Instance): boolean {
-  if (v.role === "agent") return r.agentId === v.who;
+  if (v.role === "agent") return !!v.who && r.agentId === v.who;
   return PERMS[v.role].tabs.includes("console") && inScope(f, v, r);
 }
 /** Only the associate the call-out belongs to can attach a reason to it. */
