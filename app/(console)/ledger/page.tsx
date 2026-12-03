@@ -1,9 +1,9 @@
 "use client";
 
-import { useDeferredValue, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { clock, splitAgent } from "@/lib/engine/format";
 import { api, attempt, download } from "@/lib/client/api";
-import { avgResponse, usePerms } from "@/lib/client/hooks";
+import { usePerms } from "@/lib/client/hooks";
 import { useConsole } from "@/lib/client/store";
 import { STAGE, STAGE_ORDER } from "@/lib/ui/palette";
 import type { Instance, Stage } from "@/lib/types";
@@ -14,9 +14,11 @@ import { queueFilterOptions } from "@/lib/client/queueOptions";
 import { FilterClearIcon } from "@/components/ui/FilterChip";
 import { MultiSelect } from "@/components/ui/MultiSelect";
 import { SearchBox } from "@/components/ui/SearchBox";
-import { ledgerMatches, withFilter } from "@/lib/listFilters";
+import { withFilter } from "@/lib/listFilters";
 import { Select, type SelectOption } from "@/components/ui/Select";
-import { Pager, usePaged } from "@/components/ui/Pager";
+import { Pager } from "@/components/ui/Pager";
+import { pageSlice } from "@/lib/paging";
+import type { LedgerPageResult } from "@/lib/ledger/types";
 
 const STAGE_FILTERS: SelectOption<Stage | "">[] = [
   { value: "", label: "All stages" },
@@ -75,31 +77,73 @@ function StageMix({ byStage }: { byStage: { stage: Stage; count: number }[] }) {
 
 export default function LedgerPage() {
   const perms = usePerms();
-  const ledger = useConsole(s => s.ledger);
   const toast = useConsole(s => s.toast);
+  const liveLedgerSummary = useConsole(s => s.ledgerSummary);
+  const view = useConsole(s => s.view);
+  const floor = useConsole(s => s.floor);
+  const scopeKey = JSON.stringify([floor, view?.role, view?.who]);
   const [stage, setStage] = useState<Stage | "">("");
   const [query, setQuery] = useState("");
   const [queues, setQueues] = useState<string[]>([]);
   const queueMap = useConsole(s => s.queueMap);
-  const queueOptions = useMemo(() => queueFilterOptions(ledger.map(r => r.team), queueMap), [ledger, queueMap]);
+  const [search, setSearch] = useState("");
+  const [pageState, setPageState] = useState({ key: "", page: 1, size: 50 });
+  const [loaded, setLoaded] = useState<{ key: string; data: LedgerPageResult } | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [retry, setRetry] = useState(0);
 
-  // The box shows every key at once; the rows follow a moment later, so typing never waits on a long ledger.
-  const search = useDeferredValue(query);
-  const matching = useMemo(() => ledger.filter(ledgerMatches({ q: search, queues, stage })), [ledger, stage, queues, search]);
-  // A new filter or search starts again at the first page.
-  const { rows, pager } = usePaged(matching, 50, `${stage}|${queues.join(",")}|${search.trim()}`);
+  useEffect(() => {
+    const timer = setTimeout(() => setSearch(query), 250);
+    return () => clearTimeout(timer);
+  }, [query]);
+
+  const filterKey = JSON.stringify([stage, queues, search.trim()]);
+  if (pageState.key !== filterKey) setPageState(s => ({ key: filterKey, page: 1, size: s.size }));
+  const page = pageState.key === filterKey ? pageState.page : 1;
+  const pageSize = pageState.size;
+  const requestKey = JSON.stringify([scopeKey, filterKey, page, pageSize]);
+  const result = loaded?.key === requestKey ? loaded.data : null;
+  const queueOptions = useMemo(() => queueFilterOptions(result?.teams ?? [], queueMap), [result?.teams, queueMap]);
   const filtering = !!(stage || queues.length || query.trim());
-  const { kpis, byStage } = useMemo(() => {
-    const total = ledger.length;
-    const open = ledger.filter(r => r.status === "open").length;
-    const acked = ledger.filter(r => r.ackT !== null).length;
-    const kpis: Kpi[] = [
-      { label: "Total instances", value: total, sub: "This shift · your span", level: "ok" },
-      { label: "Open", value: open, sub: !total ? "Nothing logged yet" : open ? `${Math.round(((total - open) / total) * 100)}% acknowledged` : "All acknowledged", level: open > 0 ? "warn" : "ok" },
-      { label: "Avg leader response", value: avgResponse(ledger), sub: acked ? `Across ${acked} acknowledged` : "No acknowledgements yet", level: "ok", muted: !acked },
-    ];
-    return { kpis, byStage: STAGE_ORDER.map(s => ({ stage: s, count: ledger.filter(r => r.stage === s).length })) };
-  }, [ledger]);
+
+  useEffect(() => {
+    let active = true;
+    const timer = setTimeout(() => {
+      setLoading(true);
+      setError(null);
+      api.ledger({ page, pageSize, q: search.trim(), queues, stage })
+        .then(data => {
+          if (!active) return;
+          setLoaded({ key: requestKey, data });
+          if (data.page !== page) setPageState(s => ({ ...s, page: data.page }));
+        })
+        .catch(e => {
+          if (!active) return;
+          const message = e instanceof Error ? e.message : "The ledger could not be loaded.";
+          setError(message);
+          toast("warn", "Could not load the ledger", message);
+        })
+        .finally(() => { if (active) setLoading(false); });
+    }, 250);
+    return () => { active = false; clearTimeout(timer); };
+  }, [page, pageSize, search, queues, stage, requestKey, retry, toast, liveLedgerSummary]);
+
+  const summary = result?.summary;
+  const kpis: Kpi[] = summary ? [
+    { label: "Total instances", value: summary.total, sub: "This shift · your span", level: "ok" },
+    { label: "Open", value: summary.open, sub: !summary.total ? "Nothing logged yet" : summary.open ? `${Math.round(((summary.total - summary.open) / summary.total) * 100)}% acknowledged` : "All acknowledged", level: summary.open > 0 ? "warn" : "ok" },
+    { label: "Avg leader response", value: summary.avgResponseSeconds === null ? "—" : `${summary.avgResponseSeconds}s`, sub: summary.acknowledged ? `Across ${summary.acknowledged} acknowledged` : "No acknowledgements yet", level: "ok", muted: !summary.acknowledged },
+  ] : [];
+  const byStage = summary ? STAGE_ORDER.map(s => ({ stage: s, count: summary.byStage[s] })) : [];
+  const rows = result?.rows ?? [];
+  const total = result?.total ?? 0;
+  const slice = pageSlice(total, result?.page ?? page, pageSize);
+  const pager = {
+    total, slice, size: pageSize,
+    onPage: (next: number) => setPageState(s => ({ ...s, page: next })),
+    onSize: (size: number) => setPageState(s => ({ ...s, page: 1, size })),
+  };
   const ackAll = async () => {
     const res = await attempt(api.ackAll());
     if (res) toast("info", "Bulk acknowledge", `${res.count} open instance(s) acknowledged across the span.`);
@@ -113,7 +157,7 @@ export default function LedgerPage() {
         {perms?.export && (
           // The download holds what the search and filters show.
           <PurpleButton variant="outline" onClick={() => download(withFilter("/api/export/ledger", { q: query, queues, stage }))}>
-            {filtering ? `Export ${matching.length} filtered` : "Export CSV"}
+            {filtering ? `Export ${total} filtered` : "Export CSV"}
           </PurpleButton>
         )}
         {perms?.ackAll && <PurpleButton onClick={ackAll}>Acknowledge all open</PurpleButton>}
@@ -122,6 +166,7 @@ export default function LedgerPage() {
         {kpis.map(k => <KpiTile key={k.label} kpi={k} />)}
         <StageMix byStage={byStage} />
       </div>
+      {error && <p role="alert" className="m-0 text-sm text-error-text">{error} <button type="button" className="font-semibold underline" onClick={() => setRetry(n => n + 1)}>Retry</button></p>}
       {/* The filters sit in the table's panel as its header strip. Not overflow-hidden: the queue list has
           to drop out of the panel when few rows are left. */}
       <div className="panel">
@@ -134,7 +179,7 @@ export default function LedgerPage() {
           <Select value={stage} onChange={setStage} options={STAGE_FILTERS} aria-label="Filter by stage" className="field h-[38px] px-3" />
           <div className="flex-1" />
           <span aria-live="polite" className="text-[13px] text-muted">
-            {filtering ? `${matching.length} of ${ledger.length} instances` : `${ledger.length} instances`}
+            {result ? filtering ? `${total} of ${summary!.total} instances` : `${summary!.total} instances` : loading ? "Loading instances…" : "—"}
           </span>
           {filtering && (
             <button type="button" onClick={() => { setQuery(""); setQueues([]); setStage(""); }} className="inline-flex h-8 items-center gap-1.5 rounded-pill border-0 bg-tint px-3 text-[13px] font-semibold text-purple">
@@ -145,7 +190,7 @@ export default function LedgerPage() {
         {/* Tall enough to fill the window under the sticky chrome and the filter strip once the page is scrolled to it. */}
         {/* Keyed by page: a new page opens scrolled to its top. */}
         <div key={pager.slice.page} className="max-h-[calc(100vh-250px)] min-h-[420px] overflow-auto rounded-b-[20px]">
-          <DataTable columns={COLUMNS} rows={rows} rowKey={r => r.n} stickyHeader padX={12} empty="No instances match this filter." />
+          <DataTable columns={COLUMNS} rows={rows} rowKey={r => r.n} stickyHeader padX={12} empty={loading ? "Loading instances…" : "No instances match this filter."} />
         </div>
         <Pager {...pager} noun="instances" className="justify-end border-t border-pale-purple px-5 py-2.5" />
       </div>

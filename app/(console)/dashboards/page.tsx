@@ -1,15 +1,15 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useDeferredValue, useMemo, useRef, useState } from "react";
+import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { clock, splitAgent } from "@/lib/engine/format";
-import { type LeadRow, agentQueues, leadRows } from "@/lib/engine/leadRows";
+import { type LeadRow, agentQueues } from "@/lib/engine/leadRows";
 import { DISPOSITIONS, PENDING_DISPOSITION, canClose, ownerLabel } from "@/lib/engine/rules";
 import { api, attempt, download } from "@/lib/client/api";
-import { avgResponse, useMorph, usePerms } from "@/lib/client/hooks";
+import { useMorph, usePerms } from "@/lib/client/hooks";
 import { useConsole } from "@/lib/client/store";
 import { INC, STAGE } from "@/lib/ui/palette";
-import type { Incident, Instance, Stage } from "@/lib/types";
+import type { Incident, Stage } from "@/lib/types";
 import { CsvImportDialog } from "@/components/chrome/CsvImportDialog";
 import { IncidentNotesDialog, type NotesMode } from "@/components/chrome/IncidentNotesDialog";
 import { PurpleButton } from "@/components/ui/buttons";
@@ -22,6 +22,7 @@ import { MultiSelect } from "@/components/ui/MultiSelect";
 import { SearchBox } from "@/components/ui/SearchBox";
 import { incidentMatches, withFilter } from "@/lib/listFilters";
 import { Select } from "@/components/ui/Select";
+import type { DashboardLedgerData } from "@/lib/ledger/types";
 
 type Counts = Record<Stage, number> & { total: number };
 /** `key` tells bars apart (an agent's uid); `label` is shown. */
@@ -30,19 +31,6 @@ interface Bar { key: string; label: string; counts: Counts }
 const REOPEN = "reopen";
 const DISPOSITION_OPTIONS = [...DISPOSITIONS.map(d => ({ value: d, label: d })), { value: REOPEN, label: "None · back to Open" }];
 const NO_DISPOSITION = { value: "", label: "Select disposition" };
-
-/** Call-outs grouped by a key, biggest first. */
-function tally(rows: Instance[], key: (r: Instance) => string, cap?: number, label: (r: Instance) => string = key): Bar[] {
-  const m = new Map<string, Bar>();
-  for (const r of rows) {
-    const k = key(r);
-    const b = m.get(k) ?? { key: k, label: label(r), counts: { nudge: 0, lead: 0, ops: 0, total: 0 } };
-    b.counts[r.stage]++; b.counts.total++;
-    m.set(k, b);
-  }
-  const out = [...m.values()].sort((a, b) => b.counts.total - a.counts.total);
-  return cap ? out.slice(0, cap) : out;
-}
 
 /** `people` marks a chart of agents: the domain ID goes under the name, in a wider label column. */
 function BarChart({ title, sub, bars, note, people }: { title: string; sub: string; bars: Bar[]; note?: string; people?: boolean }) {
@@ -164,14 +152,18 @@ const LEAD_COLUMNS: Column<LeadRow>[] = [
 
 export default function DashboardsPage() {
   const perms = usePerms();
-  const ledger = useConsole(s => s.ledger);
   const incidents = useConsole(s => s.incidents);
-  const leads = useConsole(s => s.leads);
+  const liveLedgerSummary = useConsole(s => s.ledgerSummary);
+  const view = useConsole(s => s.view);
+  const floor = useConsole(s => s.floor);
+  const scopeKey = JSON.stringify([floor, view?.role, view?.who]);
   const agents = useConsole(s => s.agents);
   const members = useConsole(s => s.members);
   const unsupervised = useConsole(s => s.unsupervised);
   const severalLobs = useConsole(s => s.severalLobs);
   const toast = useConsole(s => s.toast);
+  const [ledgerData, setLedgerData] = useState<{ scopeKey: string; queue: string; data: DashboardLedgerData } | null>(null);
+  const [ledgerError, setLedgerError] = useState<{ scopeKey: string; queue: string; message: string } | null>(null);
   // Importing a file starts a replay, which is not offered on the live Genesys feed.
   const canImport = useConsole(s => s.feed !== "gencloud") && !!perms?.replay;
   const router = useRouter();
@@ -187,20 +179,6 @@ export default function DashboardsPage() {
   const shownIncidents = useMemo(() => incidents.filter(incidentMatches({ q: incSearch, queues: incQueues })), [incidents, incQueues, incSearch]);
   const incFiltering = !!(incQueues.length || incQuery.trim());
   const { rows: incidentPage, pager: incidentPager } = usePaged(shownIncidents, 25, `${incQueues.join(",")}|${incSearch.trim()}`);
-  const kpis = useMemo<Kpi[]>(() => {
-    const by = (s: Stage) => ledger.filter(r => r.stage === s).length;
-    return [
-      { label: "Call-outs (shift)", value: ledger.length, sub: "All stages · your span", level: "ok" },
-      { label: "Nudges", value: by("nudge"), sub: "Agent self-corrections", level: "ok" },
-      { label: "Leader alerts", value: by("lead"), sub: "Needed intervention", level: by("lead") > 8 ? "warn" : "ok" },
-      { label: "Ops escalations", value: by("ops"), sub: "3× rule", level: by("ops") > 0 ? "esc" : "ok" },
-      { label: "Open investigations", value: openInv, sub: `${incidents.length} incidents in span`, level: openInv > 0 ? "crit" : "ok" },
-      { label: "Avg leader response", value: avgResponse(ledger), sub: "Time to acknowledge", level: "ok" },
-    ];
-  }, [ledger, incidents, openInv]);
-  const byRule = useMemo(() => tally(ledger, r => r.rule), [ledger]);
-  const byAgent = useMemo(() => tally(ledger.filter(r => !r.isFloor), r => r.agentId ?? r.agent, 8, r => r.agent), [ledger]);
-
   const incidentColumns: Column<Incident>[] = [
     // Below 1280px the Opened time folds under the incident number and the count next to the rule,
     // so the table fits without scrolling sideways.
@@ -247,10 +225,38 @@ export default function DashboardsPage() {
   const [queuePick, setQueuePick] = useState("");
   // A queue that has left the viewer's span (a new roster, another "View as") stops filtering.
   const queue = queueNames.includes(queuePick) ? queuePick : "";
-  const leadTable = useMemo(
-    () => leadRows(agents, uid => leads[uid], uid => queuesByAgent.get(uid) ?? [], ledger, incidents, queue),
-    [agents, leads, queuesByAgent, ledger, incidents, queue],
-  );
+  const currentLedgerData = ledgerData?.scopeKey === scopeKey && ledgerData.queue === queue ? ledgerData.data : null;
+  const currentLedgerError = ledgerError?.scopeKey === scopeKey && ledgerError.queue === queue ? ledgerError.message : null;
+  const summary = currentLedgerData?.summary;
+  const kpis = useMemo<Kpi[]>(() => {
+    if (!summary) return [];
+    return [
+      { label: "Call-outs (shift)", value: summary.total, sub: "All stages · your span", level: "ok" },
+      { label: "Nudges", value: summary.byStage.nudge, sub: "Agent self-corrections", level: "ok" },
+      { label: "Leader alerts", value: summary.byStage.lead, sub: "Needed intervention", level: summary.byStage.lead > 8 ? "warn" : "ok" },
+      { label: "Ops escalations", value: summary.byStage.ops, sub: "3× rule", level: summary.byStage.ops > 0 ? "esc" : "ok" },
+      { label: "Open investigations", value: openInv, sub: `${incidents.length} incidents in span`, level: openInv > 0 ? "crit" : "ok" },
+      { label: "Avg leader response", value: summary.avgResponseSeconds === null ? "—" : `${summary.avgResponseSeconds}s`, sub: summary.acknowledged ? "Time to acknowledge" : "No acknowledgements yet", level: "ok", muted: !summary.acknowledged },
+    ];
+  }, [summary, incidents.length, openInv]);
+  const byRule = currentLedgerData?.byRule ?? [];
+  const byAgent = currentLedgerData?.byAgent ?? [];
+  const leadTable = currentLedgerData?.leadRows ?? [];
+
+  useEffect(() => {
+    let active = true;
+    const timer = setTimeout(() => {
+      api.ledgerDashboard(queue)
+        .then(data => { if (active) setLedgerData({ scopeKey, queue, data }); })
+        .catch(e => {
+          if (!active) return;
+          const message = e instanceof Error ? e.message : "Dashboard call-out data could not be loaded.";
+          setLedgerError({ scopeKey, queue, message });
+          toast("warn", "Could not load dashboard call-out data", message);
+        });
+    }, 250);
+    return () => { active = false; clearTimeout(timer); };
+  }, [queue, scopeKey, toast, liveLedgerSummary]);
 
   return (
     <section className="flex flex-col gap-6">
@@ -260,13 +266,17 @@ export default function DashboardsPage() {
         {canImport && <PurpleButton variant="outline" onClick={() => setCsvOpen(true)}>Import floor data</PurpleButton>}
         <PurpleButton variant="outline" title="Download this dashboard as a read-only HTML file with working filters" onClick={() => download("/api/export/snapshot")}>Save snapshot</PurpleButton>
       </div>
+      {currentLedgerError && <p role="alert" className="m-0 text-sm text-error-text">{currentLedgerError}</p>}
+      {!currentLedgerData && !currentLedgerError && <p role="status" className="m-0 text-sm text-muted">Loading call-out summaries…</p>}
       <div className="grid grid-cols-[repeat(auto-fit,minmax(170px,1fr))] gap-4">
         {kpis.map(k => <KpiTile key={k.label} kpi={k} />)}
       </div>
-      <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,440px),1fr))] gap-6">
-        <BarChart title="Call-out summary by rule" sub="This shift, by escalation stage" bars={byRule} />
-        <BarChart title="Call-out summary by top agents" sub="Instances per agent, this shift" bars={byAgent} people note="Agents at ×3 open an investigation below." />
-      </div>
+      {currentLedgerData && (
+        <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,440px),1fr))] gap-6">
+          <BarChart title="Call-out summary by rule" sub="This shift, by escalation stage" bars={byRule} />
+          <BarChart title="Call-out summary by top agents" sub="Instances per agent, this shift" bars={byAgent} people note="Agents at ×3 open an investigation below." />
+        </div>
+      )}
 
       {/* Not overflow-hidden: the queue filter's list has to drop out of the panel when the register is short. */}
       <div className="panel">

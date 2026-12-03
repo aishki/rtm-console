@@ -84,6 +84,14 @@ export interface Instance {
   rev: number;
 }
 
+export interface LedgerSummary {
+  total: number;
+  open: number;
+  acknowledged: number;
+  avgResponseSeconds: number | null;
+  byStage: Record<Stage, number>;
+}
+
 /** What a leader can do to an investigation: start it, send it back to Open, record a disposition, close it. */
 /** "note" saves the investigation's notes; "close" may carry the closing note. */
 export type InvAction = "start" | "reopen" | "record" | "note" | "close";
@@ -234,8 +242,10 @@ export interface TickMsg {
   incidents?: Incident[];
   /** The scoped team/org model, when changed. The Gencloud feed loads the roster after clients have connected, so it can arrive on any tick. */
   org?: Team[];
-  /** init: the whole scoped ledger (newest first). tick: only changed or new instances. */
+  /** init: the newest bounded entries. tick: only changed or new instances. */
   ledger: Instance[];
+  /** Exact totals for the full scoped ledger; sent on init and when ledger rows change. */
+  ledgerSummary?: LedgerSummary;
   /** Every queue's call counts (the same for every viewer). Only for roles with the Console tab: on a snapshot and after a roster reload; otherwise `queuesChanged`. */
   queues?: Record<string, QueueCounts>;
   /** Only the queues whose counts changed since this connection's last message; the browser merges them into the `queues` it has. */

@@ -3,7 +3,8 @@
 import type { CsvCols, MappedState } from "@/lib/csv/parse";
 import type { ImportSummary } from "@/lib/import/floor";
 import type { OrgId } from "@/lib/orgs";
-import type { AgentState, FeedKind, FloorChoice, Incident, InitMsg, Instance, InvAction, Place, QueueMapResult, ReplayMeta, Role, Rule, RuleOverride, View } from "@/lib/types";
+import type { AgentState, FeedKind, FloorChoice, Incident, InitMsg, Instance, InvAction, Place, QueueMapResult, ReplayMeta, Role, Rule, RuleOverride, Stage, View } from "@/lib/types";
+import type { DashboardLedgerData, LedgerPageResult } from "@/lib/ledger/types";
 import type { AccessRole } from "@/lib/server/auth/cgsone";
 import type { AccessPage } from "@/lib/server/auth/access";
 import type { OverridePatch } from "@/lib/engine/overrides";
@@ -79,6 +80,19 @@ export const api = {
   },
   /** Dev "View as": every agent's current state, for the person box. */
   peopleStates: () => call<{ states: Record<string, AgentState> }>("/api/session/states"),
+  ledger: (filter: { page: number; pageSize: number; q: string; queues: string[]; stage: Stage | "" }) => {
+    const params = new URLSearchParams({ page: String(filter.page), pageSize: String(filter.pageSize) });
+    if (filter.q.trim()) params.set("q", filter.q.trim());
+    if (filter.stage) params.set("stage", filter.stage);
+    for (const queue of filter.queues) params.append("queue", queue);
+    return call<LedgerPageResult>(`/api/ledger?${params}`);
+  },
+  ledgerDashboard: (queue: string) => {
+    const params = new URLSearchParams();
+    if (queue) params.set("queue", queue);
+    const query = params.toString();
+    return call<DashboardLedgerData>(`/api/ledger/dashboard${query ? `?${query}` : ""}`);
+  },
   ack: (n: number) => post<{ instance: Instance }>(`/api/instances/${n}/ack`),
   ackAll: () => post<{ count: number }>("/api/instances/ack-all"),
   comment: (n: number, text: string, ack: boolean) => post<{ instance: Instance }>(`/api/instances/${n}/comment`, { text, ack }),

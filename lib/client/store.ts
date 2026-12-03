@@ -81,6 +81,8 @@ export const useConsole = create<ConsoleState>((set, get) => ({
 function apply(msg: StreamMsg) {
   const { toast } = useConsole.getState();
   const init = msg.type === "init" ? (msg as InitMsg) : null;
+  const activeNudge = useConsole.getState().nudge;
+  const ackedNudge = !!activeNudge && msg.ledger.some(r => r.n === activeNudge.n && r.status === "acked");
   // A snapshot repeats the agent's unacknowledged nudge; a tick only carries new ones.
   // The dev bar's switches can mute nudges, floor toasts and desktop alerts (TODO(prod): see devSettings.ts).
   const nudge = devOn("nudges") ? msg.nudges.filter(e => !init || e.n !== shownNudge).at(-1) : undefined;
@@ -88,7 +90,7 @@ function apply(msg: StreamMsg) {
   useConsole.setState(s => ({
     status: "ready", loadingFloor: null, ...mergeMsg(s, msg),
     ...(init && { view: init.view, people: init.people, feed: init.feed, realNames: init.realNames, genesysOrg: init.genesysOrg ?? null, floor: init.floor ?? null, orgs: init.orgs ?? [], canPrivateFloors: init.canPrivateFloors ?? false, cueAgent: init.cueAgent ?? null, canCue: init.canCue ?? false, me: init.me }),
-    ...(nudge ? { nudge } : null),
+    ...(ackedNudge ? { nudge: null } : nudge ? { nudge } : null),
   }));
   if (devOn("toasts")) for (const t of msg.toasts) toast(t.kind, t.title, t.body);
   // The first snapshot on a page brings this browser's push subscription in line with the switch: one left over from a

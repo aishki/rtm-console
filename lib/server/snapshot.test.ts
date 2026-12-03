@@ -5,7 +5,8 @@ import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import * as shared from "./tickShared";
 import { createEngine } from "@/lib/engine/engine";
-import type { Team, View } from "@/lib/types";
+import type { Instance, Team, View } from "@/lib/types";
+import { STREAM_LEDGER_LIMIT } from "@/lib/ledger/constants";
 import type { Runtime } from "./runtime";
 import { queueMapRev, saveQueueMap } from "./queueMapStore";
 import { memoryStore } from "@/lib/store/memory";
@@ -374,5 +375,23 @@ describe("a first snapshot", () => {
       const tick = tickMsg(rt, view, now(), { toasts: [], nudges: [] }, sent);
       expect(tick.incidents).toBeUndefined();
     }
+  });
+
+  it("sends a bounded recent ledger with exact full-scope totals", () => {
+    const { rt } = setup();
+    const total = STREAM_LEDGER_LIMIT + 7;
+    rt.engine.S.ledger = Array.from({ length: total }, (_, index): Instance => {
+      const n = total - index;
+      return {
+        n, t: n * 100, agent: `Agent ${n}`, agentId: `agent-${n}`, isFloor: false, team: "Team Alpha",
+        rule: "ACW", ruleId: "acw", val: "5m", stage: "nudge", sev: "warn", status: "open",
+        ackT: null, strikes: 1, inc: "", cmt: null, cond: "ACW longer than 5m", rev: n,
+      };
+    });
+
+    const msg = tickMsg(rt, ADMIN, null, BATCH);
+
+    expect(msg.ledger).toHaveLength(STREAM_LEDGER_LIMIT);
+    expect(msg.ledgerSummary).toMatchObject({ total, open: total, byStage: { nudge: total, lead: 0, ops: 0 } });
   });
 });

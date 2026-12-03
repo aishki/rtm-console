@@ -1,6 +1,7 @@
 import { mergeAgents } from "@/lib/agentTimes";
 import type { QueueMapRow } from "@/lib/import/queueMap";
-import type { AgentLeads, AgentView, Incident, Instance, Queue, QueueCounts, ReplayMeta, Rule, StreamMsg, Team } from "@/lib/types";
+import type { AgentLeads, AgentView, Incident, Instance, LedgerSummary, Queue, QueueCounts, ReplayMeta, Rule, StreamMsg, Team } from "@/lib/types";
+import { STREAM_LEDGER_LIMIT } from "@/lib/ledger/constants";
 
 /**
  * What the stream feeds into a console: the state a browser builds from a snapshot and the ticks after it.
@@ -36,23 +37,25 @@ export interface ConsoleData {
   /** Who the console is viewed as, by name; null for Admin and Senior Leader. */
   viewerName: string | null;
   incidents: Incident[];
-  /** Scoped ledger, newest first. */
+  /** Recent scoped ledger entries for the Console feed and My View. */
   ledger: Instance[];
+  /** Exact totals for the full scoped ledger. */
+  ledgerSummary: LedgerSummary;
 }
 
 /** A console before its first snapshot. */
 export const emptyData = (): ConsoleData => ({
   t: 0, mode: "live", staleFor: 0, agentT: 0, agentsLoading: false, replay: null,
   queue: null, rules: [], org: [], agents: [], queues: {}, members: {}, queueMap: [], leads: {}, unsupervised: 0, severalLobs: 0, viewerName: null, incidents: [], ledger: [],
+  ledgerSummary: { total: 0, open: 0, acknowledged: 0, avgResponseSeconds: null, byStage: { nudge: 0, lead: 0, ops: 0 } },
 });
 
 /** Merge changed and new instances into the newest-first ledger. */
 export function mergeLedger(old: Instance[], delta: Instance[]): Instance[] {
   if (!delta.length) return old;
-  const changed = new Map(delta.map(r => [r.n, r]));
-  const merged = old.map(r => { const c = changed.get(r.n); if (c) changed.delete(r.n); return c ?? r; });
-  const fresh = [...changed.values()].sort((a, b) => b.n - a.n);
-  return fresh.length ? [...fresh, ...merged] : merged;
+  const merged = new Map(old.map(r => [r.n, r]));
+  for (const row of delta) merged.set(row.n, row);
+  return [...merged.values()].sort((a, b) => b.n - a.n).slice(0, STREAM_LEDGER_LIMIT);
 }
 
 /** The console's data after one stream message: a snapshot (init) starts over, a tick changes only what it carries. */
@@ -67,5 +70,6 @@ export function mergeMsg(prev: ConsoleData, msg: StreamMsg): ConsoleData {
     unsupervised: msg.unsupervised ?? (init || msg.leads ? 0 : prev.unsupervised), severalLobs: msg.severalLobs ?? (init || msg.leads ? 0 : prev.severalLobs),
     viewerName: msg.viewerName ?? null, queueMap: msg.queueMap ?? (init ? [] : prev.queueMap),
     ledger: init ? msg.ledger : mergeLedger(prev.ledger, msg.ledger),
+    ledgerSummary: msg.ledgerSummary ?? (init ? emptyData().ledgerSummary : prev.ledgerSummary),
   };
 }

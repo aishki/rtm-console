@@ -1,4 +1,4 @@
-import type { Agent, AgentView, FloorChoice, InitMsg, QueueCounts, Role, TickMsg, View } from "@/lib/types";
+import type { Agent, AgentView, FloorChoice, InitMsg, Instance, QueueCounts, Role, TickMsg, View } from "@/lib/types";
 import type { OrgId } from "@/lib/orgs";
 import type { OrgRole } from "@/lib/engine/identity";
 import { toView } from "@/lib/agentTimes";
@@ -9,6 +9,8 @@ import type { Batch, Runtime } from "./runtime";
 import { type Me, canViewAs } from "./session";
 import { agentByUid, changedSince, incidentsByAgent, incidentsPrint, ledgerByAgent } from "./tickShared";
 import { canCue, cueAgentName, isDemoPresenter } from "./demo";
+import { STREAM_LEDGER_LIMIT } from "@/lib/ledger/constants";
+import { summarizeLedger } from "@/lib/ledger/summary";
 
 /** What a subscriber already has: the ledger revision, the roster it got members from, and the mapping revision. */
 export interface Since { rev: number; rosterRev: number; mapRev: number }
@@ -68,7 +70,7 @@ function agentDelta(agents: Agent[], t: number, batch: Batch, sent: Sent | undef
 /**
  * Everything one viewer is allowed to see, scoped server-side. `since` limits the ledger to
  * instances changed after its revision, and leaves out the membership and mapping it already
- * has (null sends the whole scoped ledger, membership and mapping). With `sent`, agents,
+ * has (null sends the recent scoped ledger, membership and mapping). With `sent`, agents,
  * incidents, rules, org and queue counts are sent only when they differ from what it records.
  */
 export function tickMsg(rt: Runtime, view: View, since: Since | null, batch: Batch, sent?: Sent): TickMsg {
@@ -128,8 +130,15 @@ export function tickMsg(rt: Runtime, view: View, since: Since | null, batch: Bat
   const print = since ? incidentsPrint(S, batch) : undefined;
   if (!sent || !since || reload || sent.incidentsPrint !== print) incidents = ifChanged("incidents", since && isAgent && view.who ? incidentsByAgent(S, batch).get(view.who) ?? [] : scopeIncidents(S, view, S.incidents));
   if (sent) sent.incidentsPrint = print;
-  // Only what changed since the subscriber's revision is scoped; a snapshot gets the whole ledger.
-  const ledger = isAgent && since && view.who ? ledgerByAgent(S, batch, since.rev).get(view.who) ?? [] : scopeLedger(S, view, since ? changedSince(S, batch, since.rev) : S.ledger);
+  let ledger: Instance[], ledgerSummary: TickMsg["ledgerSummary"];
+  if (!since || reload) {
+    const scoped = scopeLedger(S, view, S.ledger);
+    ledger = scoped.slice(0, STREAM_LEDGER_LIMIT);
+    ledgerSummary = summarizeLedger(scoped);
+  } else {
+    ledger = isAgent && view.who ? ledgerByAgent(S, batch, since.rev).get(view.who) ?? [] : scopeLedger(S, view, changedSince(S, batch, since.rev));
+    if (ledger.length) ledgerSummary = summarizeLedger(scopeLedger(S, view, S.ledger));
+  }
   return {
     type: "tick", t: S.t, agentT: S.agentT, mode: S.mode, staleFor: S.staleFor, agentsLoading: S.agentsLoading, replay: S.replay, queue: S.queue,
     rules: ifChanged("rules", S.rules, json.rules),
@@ -137,6 +146,7 @@ export function tickMsg(rt: Runtime, view: View, since: Since | null, batch: Bat
     ...agentDelta(agents, S.agentT, batch, sent, reload),
     incidents,
     ledger,
+    ledgerSummary,
     queues, queuesChanged, members, leads, unsupervised: noSupervisor, severalLobs: manyLobs, viewerName: viewerName(view, S),
     queueMap: !since || since.mapRev !== queueMapRev() ? loadQueueMap() : undefined,
     // Call-out toasts go to the leaders whose span they are in; feed notices go to everyone.

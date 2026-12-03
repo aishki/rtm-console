@@ -19,12 +19,12 @@ export function avgResponse(ledger: Instance[]): string {
 }
 
 export function useOpenCounts(): { openInstances: number; openInvestigations: number } {
-  const ledger = useConsole(s => s.ledger);
+  const ledgerSummary = useConsole(s => s.ledgerSummary);
   const incidents = useConsole(s => s.incidents);
   return useMemo(() => ({
-    openInstances: ledger.filter(r => r.status === "open").length,
+    openInstances: ledgerSummary.open,
     openInvestigations: incidents.filter(i => i.status !== "Closed").length,
-  }), [ledger, incidents]);
+  }), [ledgerSummary.open, incidents]);
 }
 
 const EASE_IN_OUT = "cubic-bezier(0.65, 0, 0.35, 1)";
