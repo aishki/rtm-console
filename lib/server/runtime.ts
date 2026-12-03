@@ -171,7 +171,7 @@ function createGencloud(rules: Rule[], org: OrgId, incidents: IncidentCounter, i
   // The shift clock reads the floor's time (US Eastern), not the server's.
   const t = floorSeconds(new Date());
   let day = floorDate(new Date());
-  // At midnight Eastern a new day starts: strikes and the day's counters go back to zero; call-outs and incidents stay.
+  // At midnight Eastern a new day starts: strikes and the day's counters go back to zero; open call-outs and incidents stay.
   const rollover = (engine: Engine) => {
     const now = new Date();
     const today = floorDate(now);

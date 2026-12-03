@@ -58,7 +58,7 @@ export type Engine = ReturnType<typeof createEngine>;
 export function createEngine(hooks: EngineHooks = {}, opts: EngineOptions = {}) {
   const S: EngineState = {
     t: 0, agentT: 0, mode: "live", replay: null, org: [], agents: [], rules: opts.rules ?? defaultRules(),
-    ledger: [], incidents: [], seq: 0, staleFor: 0, agentsLoading: false, quiet: false, queue: null, queues: {}, members: {}, people: {}, rosterRev: 0, floorFired: {}, groupFired: {}, severalLobs: [], rev: 0,
+    ledger: [], incidents: [], seq: 0, staleFor: 0, agentsLoading: false, quiet: false, queue: null, queues: {}, members: {}, people: {}, rosterRev: 0, floorFired: {}, groupFired: {}, severalLobs: [], rev: 0, ledgerEpoch: 0,
   };
   /** The mapping and roster the agents were last placed from, and each override's queues under that mapping. */
   let placed = { mapRev: -1, rosterRev: -1 };
@@ -272,8 +272,9 @@ export function createEngine(hooks: EngineHooks = {}, opts: EngineOptions = {}) 
       Object.assign(S, { t: o.t, mode: o.mode ?? "live", replay: o.replay ?? null, org: [], agents: [], ledger: [], incidents: [], seq: 0, staleFor: 0, agentsLoading: false, queue: null, queues: {}, members: {}, people: {}, floorFired: {}, groupFired: {}, severalLobs: [] });
       placed = { mapRev: -1, rosterRev: -1 };
       S.rev++;
-      // The roster was emptied: open streams must resend teams, agents and queues.
+      // The roster and ledger were emptied: open streams must resend teams, agents, queues and call-outs.
       S.rosterRev++;
+      S.ledgerEpoch++;
       pending = []; pendingQueue = null; pendingQueues = null; pendingStats = []; beat = false;
       if (!opts.incidents) counter = incidentCounter(undefined, opts.year);
       carried = {}; carriedCalls = {}; firedSaid = "";
@@ -286,6 +287,7 @@ export function createEngine(hooks: EngineHooks = {}, opts: EngineOptions = {}) 
      */
     restore(saved: SavedFloor, today: string) {
       S.ledger = saved.ledger.map(r => ({ ...r, rev: ++S.rev }));
+      S.ledgerEpoch++;
       S.incidents = saved.incidents.map(i => ({ ...i }));
       // A loop, not Math.max(...ledger): a long ledger passes V8's argument limit and throws RangeError.
       for (const r of S.ledger) if (r.n > S.seq) S.seq = r.n;
@@ -304,12 +306,16 @@ export function createEngine(hooks: EngineHooks = {}, opts: EngineOptions = {}) 
     },
     /**
      * Midnight on the floor's clock: a new day. Strikes and the day's counters start again at zero
-     * and the clock is set to `t`. Call-outs and incidents carry over, open ones included, until
-     * someone acknowledges or closes them. A breach still running at midnight raises nothing new.
+     * and the clock is set to `t`. Open call-outs carry over until someone acknowledges them; acknowledged ones
+     * are dropped. Incidents carry over. A breach still running at midnight raises nothing new.
      */
     newDay(t: number) {
       S.t = t;
       carried = {}; carriedCalls = {};
+      // Yesterday's acknowledged call-outs leave memory, as a restart would leave them (PostgreSQL keeps them all):
+      // the ledger holds today's call-outs and every open one, so it no longer grows day after day.
+      S.ledger = S.ledger.filter(r => r.status === "open");
+      S.ledgerEpoch++;
       for (const a of S.agents) {
         a.strikes = {}; a.calls = 0; a.shortCalls = 0; a.transfers = 0; a.fired = {};
         for (const r of S.rules) if (ruleApplies(r, a)) a.fired[r.id] = true;

@@ -7,6 +7,8 @@ import type { AgentState, FeedKind, FloorChoice, Incident, InitMsg, Instance, In
 import type { AccessRole } from "@/lib/server/auth/cgsone";
 import type { AccessPage } from "@/lib/server/auth/access";
 import type { OverridePatch } from "@/lib/engine/overrides";
+import type { LedgerPage } from "@/lib/server/ledgerPage";
+import { type ListFilter, withFilter } from "@/lib/listFilters";
 import { pauseAlerts } from "./alerts";
 import { deniedOf } from "./signIn";
 import { connect, denied, disconnect, loadFloor, toSignIn, useConsole } from "./store";
@@ -44,6 +46,11 @@ const accessBody = (method: "POST" | "DELETE", domainId: string, role: AccessRol
   ({ method, headers: { "Content-Type": "application/json" }, body: JSON.stringify({ domainId, role }) });
 
 export const api = {
+  /** One page of the Instance Ledger for the viewer's span, after the search and filters. */
+  ledgerPage: (filter: ListFilter, page: number, size: number) => {
+    const path = withFilter("/api/ledger", filter);
+    return call<LedgerPage>(`${path}${path.includes("?") ? "&" : "?"}page=${page}&size=${size}`);
+  },
   /** Admins only: who holds Admin and Senior Leader access, and the history of changes. */
   access: () => call<AccessPage>("/api/access"),
   grantAccess: (domainId: string, role: AccessRole) => call<AccessPage>("/api/access", accessBody("POST", domainId, role)),

@@ -1,5 +1,6 @@
 import type { QueueMapRow } from "@/lib/import/queueMap";
 import type { OrgId } from "@/lib/orgs";
+import type { LedgerAgg } from "@/lib/ledgerAgg";
 export type AgentState = "oncall" | "avail" | "acw" | "auxb" | "auxp" | "outb" | "off";
 export type Role = "admin" | "senior" | "mgr" | "tl" | "agent";
 export type Stage = "nudge" | "lead" | "ops";
@@ -234,8 +235,15 @@ export interface TickMsg {
   incidents?: Incident[];
   /** The scoped team/org model, when changed. The Gencloud feed loads the roster after clients have connected, so it can arrive on any tick. */
   org?: Team[];
-  /** init: the whole scoped ledger (newest first). tick: only changed or new instances. */
+  /**
+   * With `ledgerAgg` (a snapshot, a roster reload, or call-outs left the ledger): the newest LEDGER_WINDOW call-outs
+   * in the span, newest first, in place of what the browser had. Otherwise only changed or new call-outs.
+   */
   ledger: Instance[];
+  /** Every call-out aggregate in the span, in place of what the browser had. Sent with a full `ledger`. */
+  ledgerAgg?: LedgerAgg[];
+  /** Otherwise only the aggregates that changed, matched by `key`; one with no call-outs left is to be dropped. */
+  ledgerAggChanged?: LedgerAgg[];
   /** Every queue's call counts (the same for every viewer). Only for roles with the Console tab: on a snapshot and after a roster reload; otherwise `queuesChanged`. */
   queues?: Record<string, QueueCounts>;
   /** Only the queues whose counts changed since this connection's last message; the browser merges them into the `queues` it has. */

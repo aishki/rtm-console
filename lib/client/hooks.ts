@@ -1,7 +1,7 @@
 "use client";
 
 import { type RefObject, useLayoutEffect, useMemo, useRef } from "react";
-import type { Instance, Perms } from "@/lib/types";
+import type { Perms } from "@/lib/types";
 import { PERMS } from "@/lib/engine/scope";
 import { useConsole } from "./store";
 
@@ -11,20 +11,13 @@ export function usePerms(): Perms | null {
   return role ? PERMS[role] : null;
 }
 
-/** Mean seconds between a call-out firing and its acknowledgement, e.g. "42s", or "—". */
-export function avgResponse(ledger: Instance[]): string {
-  let sum = 0, n = 0;
-  for (const r of ledger) if (r.ackT !== null) { sum += r.ackT - r.t; n++; }
-  return n ? Math.round(sum / n) + "s" : "—";
-}
-
 export function useOpenCounts(): { openInstances: number; openInvestigations: number } {
-  const ledger = useConsole(s => s.ledger);
+  const ledgerAgg = useConsole(s => s.ledgerAgg);
   const incidents = useConsole(s => s.incidents);
   return useMemo(() => ({
-    openInstances: ledger.filter(r => r.status === "open").length,
+    openInstances: ledgerAgg.reduce((n, a) => n + a.open, 0),
     openInvestigations: incidents.filter(i => i.status !== "Closed").length,
-  }), [ledger, incidents]);
+  }), [ledgerAgg, incidents]);
 }
 
 const EASE_IN_OUT = "cubic-bezier(0.65, 0, 0.35, 1)";

@@ -1,4 +1,5 @@
-import type { AgentLeads, Incident, Instance } from "@/lib/types";
+import type { AgentLeads, Incident } from "@/lib/types";
+import type { LedgerAgg } from "@/lib/ledgerAgg";
 import { NO_LEADER } from "./format";
 
 /** One row of the Dashboards "Breakdown by Team Lead" table. `queues`: where the Team Lead's agents sit, by name. */
@@ -25,7 +26,8 @@ export function agentQueues(agents: { id: number; uid: string; team: string }[],
 }
 
 /**
- * The viewer's agents grouped by Team Lead, with the queues they sit in, call-outs by stage,
+ * The viewer's agents grouped by Team Lead, with the queues they sit in, call-outs by stage (from each agent's
+ * call-out aggregate),
  * open incidents and the most frequent rule. With `queue`, only that queue's agents count.
  * Floor call-outs belong to no Team Lead and are left out. Sorted by Team Lead, with agents
  * who have none last.
@@ -34,7 +36,7 @@ export function leadRows(
   agents: { uid: string }[],
   leadOf: (uid: string) => AgentLeads | undefined,
   queuesOf: (uid: string) => string[],
-  ledger: Pick<Instance, "agentId" | "isFloor" | "stage" | "rule">[],
+  callouts: Pick<LedgerAgg, "agentId" | "stages" | "rules">[],
   incidents: Pick<Incident, "agentId" | "status">[],
   queue = "",
 ): LeadRow[] {
@@ -50,11 +52,11 @@ export function leadRows(
     for (const q of queues) r.qs.add(q);
     rows.set(tl, r);
   }
-  for (const c of ledger) {
-    const r = !c.isFloor && c.agentId ? rows.get(tlOf.get(c.agentId) ?? "") : undefined;
+  for (const c of callouts) {
+    const r = c.agentId ? rows.get(tlOf.get(c.agentId) ?? "") : undefined;
     if (!r) continue;
-    if (c.stage === "nudge") r.n++; else if (c.stage === "lead") r.l++; else r.o++;
-    r.rules.set(c.rule, (r.rules.get(c.rule) ?? 0) + 1);
+    r.n += c.stages[0]; r.l += c.stages[1]; r.o += c.stages[2];
+    for (const [rule, [n, l, o]] of Object.entries(c.rules)) r.rules.set(rule, (r.rules.get(rule) ?? 0) + n + l + o);
   }
   for (const i of incidents) {
     const r = rows.get(tlOf.get(i.agentId) ?? "");

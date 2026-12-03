@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { emptyData, mergeMsg } from "./merge";
-import type { QueueCounts, StreamMsg } from "@/lib/types";
+import { emptyData, mergeLedger, mergeMsg } from "./merge";
+import type { Instance, QueueCounts, StreamMsg } from "@/lib/types";
 
 const q = (n: number) => ({ waiting: n }) as unknown as QueueCounts;
 const base = { t: 1, agentT: 1, mode: "live", staleFor: 0, replay: null, queue: null, ledger: [], viewerName: null } as const;
@@ -26,5 +26,21 @@ describe("mergeMsg queues", () => {
   it("a snapshot without queues clears them", () => {
     const prev = { ...emptyData(), queues: { A: q(1) } };
     expect(mergeMsg(prev, msg({ type: "init" })).queues).toEqual({});
+  });
+});
+
+describe("the call-out window", () => {
+  const r = (n: number, status: "open" | "acked" = "open") => ({ n, status }) as Instance;
+
+  it("keeps the newest `max`, adds new call-outs on top and updates the ones it holds", () => {
+    expect(mergeLedger([r(3), r(2), r(1)], [r(5), r(2, "acked")], 3).map(x => [x.n, x.status])).toEqual([[5, "open"], [3, "open"], [2, "acked"]]);
+  });
+
+  it("leaves out a changed call-out older than a full window", () => {
+    expect(mergeLedger([r(9), r(8)], [r(2, "acked")], 2).map(x => x.n)).toEqual([9, 8]);
+  });
+
+  it("takes a changed old call-out while the window is not full: it holds every call-out in the span", () => {
+    expect(mergeLedger([r(9)], [r(2, "acked")], 2).map(x => x.n)).toEqual([9, 2]);
   });
 });

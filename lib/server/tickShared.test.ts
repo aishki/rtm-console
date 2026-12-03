@@ -4,7 +4,8 @@ import type { EngineState } from "@/lib/engine/escalation";
 import { scopeAgents, scopeIncidents, scopeLedger } from "@/lib/engine/scope";
 import type { View } from "@/lib/types";
 import { simFloor } from "./streamHarness";
-import { agentByUid, changedSince, incidentsByAgent, incidentsPrint, ledgerByAgent } from "./tickShared";
+import { agentByUid, changedSince, incidentsByAgent, incidentsPrint, ledgerAggs, ledgerByAgent } from "./tickShared";
+import { type LedgerAgg, buildAggs } from "@/lib/ledgerAgg";
 
 const inst = (n: number, rev: number) => ({ n, rev }) as Instance;
 /** Newest first by n; instance 1 was acknowledged last (rev 9). */
@@ -58,5 +59,41 @@ describe("agent indexes", () => {
     const b = { toasts: [], nudges: [] };
     const E = { ledger: [{ n: 2, rev: 5, agentId: null, isFloor: true }, { n: 1, rev: 5, agentId: "a", isFloor: false }], incidents: [], agents: [] } as unknown as EngineState;
     expect([...ledgerByAgent(E, b, 0).keys()]).toEqual(["a"]);
+  });
+});
+
+describe("ledgerAggs", () => {
+  const sorted = (m: Map<string, LedgerAgg>) => [...m.values()].sort((a, b) => a.key.localeCompare(b.key));
+
+  it("kept up to date call-out by call-out, it matches a full count of the ledger", async () => {
+    const { simFloor } = await import("./streamHarness");
+    const { rt, second } = simFloor({ agents: 64, seconds: 900, seed: 3 });
+    const S = rt.engine.S;
+    ledgerAggs(S);
+    for (let i = 0; i < 600; i++) {
+      second();
+      // Now and then a leader acknowledges an old call-out, which changes it in place.
+      if (i % 40 === 0) { const open = S.ledger.filter(r => r.status === "open"); if (open.length) rt.engine.ack(open[open.length - 1].n); }
+      if (i % 25 === 0) expect(sorted(ledgerAggs(S))).toEqual(sorted(buildAggs(S.ledger)));
+    }
+    expect(sorted(ledgerAggs(S))).toEqual(sorted(buildAggs(S.ledger)));
+  });
+
+  it("never changes an aggregate it has already handed out", () => {
+    const S = { ledger: [] as Instance[], rev: 0, ledgerEpoch: 0 } as unknown as EngineState;
+    const add = (n: number, status: "open" | "acked") => S.ledger.unshift({ n, t: 0, agent: "A", agentId: "u-a", isFloor: false, team: "T", rule: "R", stage: "nudge", status, ackT: status === "acked" ? 5 : null, rev: ++S.rev } as Instance);
+    add(1, "open");
+    const first = ledgerAggs(S).get("u-a")!;
+    add(2, "acked");
+    expect(first.stages).toEqual([1, 0, 0]);
+    expect(ledgerAggs(S).get("u-a")!.stages).toEqual([2, 0, 0]);
+  });
+
+  it("starts again from the whole ledger on a new epoch, when call-outs have left it", () => {
+    const S = { ledger: [] as Instance[], rev: 0, ledgerEpoch: 0 } as unknown as EngineState;
+    S.ledger.unshift({ n: 1, t: 0, agent: "A", agentId: "u-a", isFloor: false, team: "T", rule: "R", stage: "nudge", status: "acked", ackT: 3, rev: ++S.rev } as Instance);
+    expect(ledgerAggs(S).size).toBe(1);
+    S.ledger = []; S.ledgerEpoch++; S.rev++;
+    expect(ledgerAggs(S).size).toBe(0);
   });
 });
