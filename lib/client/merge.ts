@@ -1,5 +1,6 @@
 import { mergeAgents } from "@/lib/agentTimes";
 import type { QueueMapRow } from "@/lib/import/queueMap";
+import { LEDGER_WINDOW, type LedgerAgg, mergeAggs } from "@/lib/ledgerAgg";
 import type { AgentLeads, AgentView, Incident, Instance, Queue, QueueCounts, ReplayMeta, Rule, StreamMsg, Team } from "@/lib/types";
 
 /**
@@ -36,23 +37,32 @@ export interface ConsoleData {
   /** Who the console is viewed as, by name; null for Admin and Senior Leader. */
   viewerName: string | null;
   incidents: Incident[];
-  /** Scoped ledger, newest first. */
+  /** The newest LEDGER_WINDOW call-outs in the span, newest first. Totals come from `ledgerAgg`, older rows from GET /api/ledger. */
   ledger: Instance[];
+  /** Every call-out aggregate in the span: what the totals, charts and lead rows add up. */
+  ledgerAgg: LedgerAgg[];
 }
 
 /** A console before its first snapshot. */
 export const emptyData = (): ConsoleData => ({
   t: 0, mode: "live", staleFor: 0, agentT: 0, agentsLoading: false, replay: null,
-  queue: null, rules: [], org: [], agents: [], queues: {}, members: {}, queueMap: [], leads: {}, unsupervised: 0, severalLobs: 0, viewerName: null, incidents: [], ledger: [],
+  queue: null, rules: [], org: [], agents: [], queues: {}, members: {}, queueMap: [], leads: {}, unsupervised: 0, severalLobs: 0, viewerName: null, incidents: [], ledger: [], ledgerAgg: [],
 });
 
-/** Merge changed and new instances into the newest-first ledger. */
-export function mergeLedger(old: Instance[], delta: Instance[]): Instance[] {
+/**
+ * Merge changed and new call-outs into the newest-first window. A changed call-out older than the window is not
+ * kept (the window holds only the newest); the window is cut back to `max`.
+ */
+export function mergeLedger(old: Instance[], delta: Instance[], max = LEDGER_WINDOW): Instance[] {
   if (!delta.length) return old;
   const changed = new Map(delta.map(r => [r.n, r]));
   const merged = old.map(r => { const c = changed.get(r.n); if (c) changed.delete(r.n); return c ?? r; });
-  const fresh = [...changed.values()].sort((a, b) => b.n - a.n);
-  return fresh.length ? [...fresh, ...merged] : merged;
+  const oldest = old.length >= max ? old[old.length - 1].n : -Infinity;
+  const fresh = [...changed.values()].filter(r => r.n > oldest).sort((a, b) => b.n - a.n);
+  let out = fresh.length ? [...fresh, ...merged] : merged;
+  // Newest first is highest number first: a call-out older than the top one goes into its place.
+  if (fresh.length && merged.length && fresh[fresh.length - 1].n < merged[0].n) out = out.sort((a, b) => b.n - a.n);
+  return out.length > max ? out.slice(0, max) : out;
 }
 
 /** The console's data after one stream message: a snapshot (init) starts over, a tick changes only what it carries. */
@@ -66,6 +76,8 @@ export function mergeMsg(prev: ConsoleData, msg: StreamMsg): ConsoleData {
     members: msg.members ?? (init ? {} : prev.members), leads: msg.leads ?? (init ? {} : prev.leads),
     unsupervised: msg.unsupervised ?? (init || msg.leads ? 0 : prev.unsupervised), severalLobs: msg.severalLobs ?? (init || msg.leads ? 0 : prev.severalLobs),
     viewerName: msg.viewerName ?? null, queueMap: msg.queueMap ?? (init ? [] : prev.queueMap),
-    ledger: init ? msg.ledger : mergeLedger(prev.ledger, msg.ledger),
+    // A full window comes with every aggregate (a snapshot, a roster reload, or call-outs left the ledger).
+    ledger: init || msg.ledgerAgg ? msg.ledger : mergeLedger(prev.ledger, msg.ledger),
+    ledgerAgg: msg.ledgerAgg ?? (msg.ledgerAggChanged ? mergeAggs(prev.ledgerAgg, msg.ledgerAggChanged) : init ? [] : prev.ledgerAgg),
   };
 }

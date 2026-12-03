@@ -1,4 +1,4 @@
-import type { Agent, AgentView, FloorChoice, InitMsg, QueueCounts, Role, TickMsg, View } from "@/lib/types";
+import type { Agent, AgentView, FloorChoice, InitMsg, Instance, QueueCounts, Role, TickMsg, View } from "@/lib/types";
 import type { OrgId } from "@/lib/orgs";
 import type { OrgRole } from "@/lib/engine/identity";
 import { toView } from "@/lib/agentTimes";
@@ -7,14 +7,15 @@ import { queueMapRev, loadQueueMap } from "./queueMapStore";
 import { SimFeed } from "@/lib/feed/SimFeed";
 import type { Batch, Runtime } from "./runtime";
 import { type Me, canViewAs } from "./session";
-import { agentByUid, changedSince, incidentsByAgent, incidentsPrint, ledgerByAgent } from "./tickShared";
+import { agentByUid, changedSince, incidentsByAgent, incidentsPrint, ledgerAggs, ledgerByAgent } from "./tickShared";
+import { LEDGER_WINDOW, type LedgerAgg, aggKey, emptyAgg } from "@/lib/ledgerAgg";
 import { canCue, cueAgentName, isDemoPresenter } from "./demo";
 
 /** What a subscriber already has: the ledger revision, the roster it got members from, and the mapping revision. */
-export interface Since { rev: number; rosterRev: number; mapRev: number }
+export interface Since { rev: number; rosterRev: number; mapRev: number; ledgerEpoch: number }
 
 /** What a subscriber has after receiving the engine's current state. */
-export const sinceNow = (rt: Runtime): Since => ({ rev: rt.engine.S.rev, rosterRev: rt.engine.S.rosterRev, mapRev: queueMapRev() });
+export const sinceNow = (rt: Runtime): Since => ({ rev: rt.engine.S.rev, rosterRev: rt.engine.S.rosterRev, mapRev: queueMapRev(), ledgerEpoch: rt.engine.S.ledgerEpoch });
 
 /** What one subscriber was last sent, so a tick can leave out what has not changed. One per stream connection. */
 export interface Sent {
@@ -23,6 +24,8 @@ export interface Sent {
   rules?: string; incidents?: string; org?: string;
   /** The whole (unscoped) incident list as last seen: while it holds, this connection's incidents cannot have changed. */
   incidentsPrint?: string;
+  /** Each call-out aggregate as last sent, as JSON, by key. */
+  aggs?: Map<string, string>;
   /** Each queue's counts as last sent, as JSON, by queue name. Only kept for roles with the Console tab. */
   queueKeys?: Map<string, string>;
 }
@@ -63,6 +66,50 @@ function agentDelta(agents: Agent[], t: number, batch: Batch, sent: Sent | undef
     }
   }
   return changed.length ? { agentsChanged: changed } : {};
+}
+
+/** The newest `max` call-outs in the viewer's span, newest first. */
+function newestScoped(S: Runtime["engine"]["S"], view: View, max: number): Instance[] {
+  const out: Instance[] = [];
+  for (const r of S.ledger) {
+    if (!inScope(S, view, r)) continue;
+    out.push(r);
+    if (out.length >= max) break;
+  }
+  return out;
+}
+
+/**
+ * The call-outs part of a message. On a snapshot, a roster reload or a new ledger epoch (call-outs left it): the
+ * newest LEDGER_WINDOW call-outs in the span and every aggregate in it, which the browser takes in place of what it
+ * had. Otherwise only the call-outs changed since the subscriber's revision (at most LEDGER_WINDOW, newest) and the
+ * aggregates they changed; an aggregate left with no call-outs goes as an empty one.
+ */
+function ledgerPart(S: Runtime["engine"]["S"], view: View, since: Since | null, batch: Batch, sent: Sent | undefined, reload: boolean): Pick<TickMsg, "ledger" | "ledgerAgg" | "ledgerAggChanged"> {
+  const isAgent = view.role === "agent";
+  // The ledger changed since this stream's revision, shared by every stream: the counts take only those call-outs.
+  const aggs = ledgerAggs(S, since ? { from: since.rev, changed: changedSince(S, batch, since.rev) } : undefined);
+  const aggInScope = (a: LedgerAgg) => inScope(S, view, { agentId: a.agentId, isFloor: a.agentId === null });
+  if (!since || reload || since.ledgerEpoch !== S.ledgerEpoch) {
+    const own = isAgent && view.who ? aggs.get(view.who) : undefined;
+    const ledgerAgg = isAgent ? (own ? [own] : []) : [...aggs.values()].filter(aggInScope);
+    if (sent) sent.aggs = new Map(ledgerAgg.map(a => [a.key, JSON.stringify(a)]));
+    return { ledger: newestScoped(S, view, LEDGER_WINDOW), ledgerAgg };
+  }
+  // Only what changed since the subscriber's revision is scoped.
+  const changed = isAgent ? (view.who ? ledgerByAgent(S, batch, since.rev).get(view.who) ?? [] : []) : scopeLedger(S, view, changedSince(S, batch, since.rev));
+  if (!changed.length) return { ledger: changed };
+  let ledgerAggChanged: LedgerAgg[] | undefined;
+  for (const key of new Set(changed.map(aggKey))) {
+    const a = aggs.get(key) ?? emptyAgg(key);
+    const text = JSON.stringify(a);
+    if (sent?.aggs?.get(key) === text) continue;
+    sent?.aggs?.set(key, text);
+    (ledgerAggChanged ??= []).push(a);
+  }
+  // An "acknowledge all" can change thousands of old call-outs at once: the browser keeps only the newest anyway.
+  const ledger = changed.length > LEDGER_WINDOW ? [...changed].sort((a, b) => b.n - a.n).slice(0, LEDGER_WINDOW) : changed;
+  return { ledger, ...(ledgerAggChanged && { ledgerAggChanged }) };
 }
 
 /**
@@ -128,15 +175,14 @@ export function tickMsg(rt: Runtime, view: View, since: Since | null, batch: Bat
   const print = since ? incidentsPrint(S, batch) : undefined;
   if (!sent || !since || reload || sent.incidentsPrint !== print) incidents = ifChanged("incidents", since && isAgent && view.who ? incidentsByAgent(S, batch).get(view.who) ?? [] : scopeIncidents(S, view, S.incidents));
   if (sent) sent.incidentsPrint = print;
-  // Only what changed since the subscriber's revision is scoped; a snapshot gets the whole ledger.
-  const ledger = isAgent && since && view.who ? ledgerByAgent(S, batch, since.rev).get(view.who) ?? [] : scopeLedger(S, view, since ? changedSince(S, batch, since.rev) : S.ledger);
+  const { ledger, ledgerAgg, ledgerAggChanged } = ledgerPart(S, view, since, batch, sent, reload);
   return {
     type: "tick", t: S.t, agentT: S.agentT, mode: S.mode, staleFor: S.staleFor, agentsLoading: S.agentsLoading, replay: S.replay, queue: S.queue,
     rules: ifChanged("rules", S.rules, json.rules),
     org,
     ...agentDelta(agents, S.agentT, batch, sent, reload),
     incidents,
-    ledger,
+    ledger, ledgerAgg, ledgerAggChanged,
     queues, queuesChanged, members, leads, unsupervised: noSupervisor, severalLobs: manyLobs, viewerName: viewerName(view, S),
     queueMap: !since || since.mapRev !== queueMapRev() ? loadQueueMap() : undefined,
     // Call-out toasts go to the leaders whose span they are in; feed notices go to everyone.

@@ -10,6 +10,7 @@ import type { Runtime } from "./runtime";
 import { queueMapRev, saveQueueMap } from "./queueMapStore";
 import { memoryStore } from "@/lib/store/memory";
 import { type Since, floorInfo, initIdentity, initMsg, newSent, tickMsg } from "./snapshot";
+import { LEDGER_WINDOW, ledgerTotals } from "@/lib/ledgerAgg";
 import { emptyData, mergeMsg } from "@/lib/client/merge";
 import { canViewAs } from "./session";
 import { peopleFor } from "@/lib/engine/scope";
@@ -92,7 +93,7 @@ function setup() {
   engine.reset({ t: 8 * 3600 });
   engine.ingest.onRoster({ org: ORG, agents: AGENTS, people: teamLines(ORG, AGENTS, "") });
   const rt = { engine } as unknown as Runtime;
-  const now = (): Since => ({ rev: engine.S.rev, rosterRev: engine.S.rosterRev, mapRev: queueMapRev() });
+  const now = (): Since => ({ rev: engine.S.rev, rosterRev: engine.S.rosterRev, mapRev: queueMapRev(), ledgerEpoch: engine.S.ledgerEpoch });
   return { engine, rt, now };
 }
 
@@ -374,5 +375,59 @@ describe("a first snapshot", () => {
       const tick = tickMsg(rt, view, now(), { toasts: [], nudges: [] }, sent);
       expect(tick.incidents).toBeUndefined();
     }
+  });
+});
+
+describe("tickMsg call-out window and aggregates", () => {
+  /** `count` acknowledged-or-open call-outs for Amara, newest first, as the engine would hold them. */
+  function withCallouts(count: number) {
+    const s = setup();
+    const S = s.engine.S;
+    for (let n = 1; n <= count; n++) {
+      S.ledger.unshift({
+        n, t: 8 * 3600 + n, agent: "Reyes, Amara - AG10001", agentId: "u-amara", isFloor: false, team: "Team Alpha", rule: "Extended ACW", ruleId: "acw",
+        val: "130s", stage: "nudge", sev: "low", status: n % 2 ? "open" : "acked", ackT: n % 2 ? null : 8 * 3600 + n + 30, strikes: 1, inc: "", cmt: null, cond: "", rev: ++S.rev,
+      } as never);
+    }
+    return s;
+  }
+
+  it("a first snapshot carries the newest LEDGER_WINDOW call-outs and every aggregate, which count them all", () => {
+    const { rt } = withCallouts(LEDGER_WINDOW + 100);
+    const msg = tickMsg(rt, ADMIN, null, { toasts: [], nudges: [] }, newSent());
+    expect(msg.ledger).toHaveLength(LEDGER_WINDOW);
+    expect(msg.ledger[0].n).toBe(LEDGER_WINDOW + 100);
+    expect(msg.ledgerAgg).toHaveLength(1);
+    expect(ledgerTotals(msg.ledgerAgg!)).toMatchObject({ total: LEDGER_WINDOW + 100, open: (LEDGER_WINDOW + 100) / 2, avgResponse: "30s" });
+  });
+
+  it("a tick carries the changed call-outs and only the aggregates they changed", () => {
+    const { rt, engine, now } = withCallouts(10);
+    const sent = newSent();
+    tickMsg(rt, ADMIN, null, { toasts: [], nudges: [] }, sent);
+    const since = now();
+    expect(tickMsg(rt, ADMIN, since, { toasts: [], nudges: [] }, sent).ledgerAggChanged).toBeUndefined();
+    engine.ack(1);
+    const msg = tickMsg(rt, ADMIN, since, { toasts: [], nudges: [] }, sent);
+    expect(msg.ledgerAgg).toBeUndefined();
+    expect(msg.ledger.map(r => r.n)).toEqual([1]);
+    expect(msg.ledgerAggChanged?.map(a => [a.key, a.open])).toEqual([["u-amara", 4]]);
+  });
+
+  it("after call-outs leave the ledger (a new day), the next tick sends the window and every aggregate again", () => {
+    const { rt, engine, now } = withCallouts(10);
+    const sent = newSent();
+    tickMsg(rt, ADMIN, null, { toasts: [], nudges: [] }, sent);
+    const since = now();
+    engine.newDay(0);
+    const msg = tickMsg(rt, ADMIN, since, { toasts: [], nudges: [] }, sent);
+    expect(msg.ledger.every(r => r.status === "open")).toBe(true);
+    expect(msg.ledgerAgg?.map(a => [a.key, a.stages[0], a.acked])).toEqual([["u-amara", 5, 0]]);
+  });
+
+  it("an agent gets only their own aggregate", () => {
+    const { rt } = withCallouts(4);
+    expect(tickMsg(rt, { role: "agent", who: "u-amara" }, null, { toasts: [], nudges: [] }, newSent()).ledgerAgg?.map(a => a.key)).toEqual(["u-amara"]);
+    expect(tickMsg(rt, { role: "agent", who: "u-bea" }, null, { toasts: [], nudges: [] }, newSent()).ledgerAgg).toEqual([]);
   });
 });

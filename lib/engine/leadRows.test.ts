@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { AgentLeads, Incident, Instance } from "@/lib/types";
 import { NO_LEADER } from "./format";
 import { agentQueues, leadRows } from "./leadRows";
+import { buildAggs } from "@/lib/ledgerAgg";
 
 // Invented agents: two under one Team Lead, one under another, one with no supervisor.
 const LEADS: Record<string, AgentLeads> = {
@@ -12,14 +13,16 @@ const LEADS: Record<string, AgentLeads> = {
 const agents = ["a1", "a2", "a3", "a4"].map(uid => ({ uid }));
 const QUEUES: Record<string, string[]> = { a1: ["Q Billing", "Q Claims"], a2: ["Q Claims"], a3: ["Q Claims"], a4: [] };
 const queuesOf = (uid: string) => QUEUES[uid];
-type Row = Pick<Instance, "agentId" | "isFloor" | "stage" | "rule">;
-const C = (agentId: string | null, stage: Row["stage"], rule = "Extended ACW"): Row => ({ agentId, isFloor: !agentId, stage, rule });
+const C = (agentId: string | null, stage: Instance["stage"], rule = "Extended ACW") =>
+  ({ agentId, isFloor: !agentId, stage, rule, agent: agentId ?? "Queue", team: "", status: "open", ackT: null, t: 0 }) as unknown as Instance;
+/** The aggregates the stream sends for these call-outs. */
+const A = (rows: Instance[]) => [...buildAggs(rows).values()];
 
 describe("leadRows", () => {
   it("groups agents by Team Lead, with call-outs, open incidents and the top cause", () => {
     const ledger = [C("a1", "nudge"), C("a1", "lead"), C("a2", "nudge", "Long hold"), C("a3", "ops"), C("a4", "nudge"), C(null, "lead")];
     const incidents: Pick<Incident, "agentId" | "status">[] = [{ agentId: "a1", status: "Open" }, { agentId: "a2", status: "Closed" }];
-    expect(leadRows(agents, uid => LEADS[uid], queuesOf, ledger, incidents)).toEqual([
+    expect(leadRows(agents, uid => LEADS[uid], queuesOf, A(ledger), incidents)).toEqual([
       { tl: "Lead, Ravi", mgr: NO_LEADER, agents: 1, queues: ["Q Claims"], n: 0, l: 0, o: 1, ir: 0, top: "Extended ACW ×1" },
       { tl: "Lead, Tess", mgr: "Lead, Morgan", agents: 2, queues: ["Q Billing", "Q Claims"], n: 2, l: 1, o: 0, ir: 1, top: "Extended ACW ×2" },
       { tl: NO_LEADER, mgr: "—", agents: 1, queues: [], n: 1, l: 0, o: 0, ir: 0, top: "Extended ACW ×1" },
@@ -28,7 +31,7 @@ describe("leadRows", () => {
 
   it("counts only the picked queue's agents", () => {
     const ledger = [C("a1", "nudge"), C("a2", "lead")];
-    const rows = leadRows(agents, uid => LEADS[uid], queuesOf, ledger, [{ agentId: "a2", status: "Open" }], "Q Billing");
+    const rows = leadRows(agents, uid => LEADS[uid], queuesOf, A(ledger), [{ agentId: "a2", status: "Open" }], "Q Billing");
     expect(rows).toEqual([{ tl: "Lead, Tess", mgr: "Lead, Morgan", agents: 1, queues: ["Q Billing", "Q Claims"], n: 1, l: 0, o: 0, ir: 0, top: "Extended ACW ×1" }]);
   });
 
@@ -38,6 +41,6 @@ describe("leadRows", () => {
   });
 
   it("shows no rows without agents", () => {
-    expect(leadRows([], () => undefined, () => [], [C("a1", "nudge")], [])).toEqual([]);
+    expect(leadRows([], () => undefined, () => [], A([C("a1", "nudge")]), [])).toEqual([]);
   });
 });

@@ -6,10 +6,11 @@ import { clock, splitAgent } from "@/lib/engine/format";
 import { type LeadRow, agentQueues, leadRows } from "@/lib/engine/leadRows";
 import { DISPOSITIONS, PENDING_DISPOSITION, canClose, ownerLabel } from "@/lib/engine/rules";
 import { api, attempt, download } from "@/lib/client/api";
-import { avgResponse, useMorph, usePerms } from "@/lib/client/hooks";
+import { useMorph, usePerms } from "@/lib/client/hooks";
+import { type StageBar, agentBars, ledgerTotals, ruleBars } from "@/lib/ledgerAgg";
 import { useConsole } from "@/lib/client/store";
 import { INC, STAGE } from "@/lib/ui/palette";
-import type { Incident, Instance, Stage } from "@/lib/types";
+import type { Incident } from "@/lib/types";
 import { CsvImportDialog } from "@/components/chrome/CsvImportDialog";
 import { IncidentNotesDialog, type NotesMode } from "@/components/chrome/IncidentNotesDialog";
 import { PurpleButton } from "@/components/ui/buttons";
@@ -23,26 +24,12 @@ import { SearchBox } from "@/components/ui/SearchBox";
 import { incidentMatches, withFilter } from "@/lib/listFilters";
 import { Select } from "@/components/ui/Select";
 
-type Counts = Record<Stage, number> & { total: number };
 /** `key` tells bars apart (an agent's uid); `label` is shown. */
-interface Bar { key: string; label: string; counts: Counts }
+type Bar = StageBar;
 /** Picked instead of a disposition: the investigation is dropped and the incident goes back to Open. */
 const REOPEN = "reopen";
 const DISPOSITION_OPTIONS = [...DISPOSITIONS.map(d => ({ value: d, label: d })), { value: REOPEN, label: "None · back to Open" }];
 const NO_DISPOSITION = { value: "", label: "Select disposition" };
-
-/** Call-outs grouped by a key, biggest first. */
-function tally(rows: Instance[], key: (r: Instance) => string, cap?: number, label: (r: Instance) => string = key): Bar[] {
-  const m = new Map<string, Bar>();
-  for (const r of rows) {
-    const k = key(r);
-    const b = m.get(k) ?? { key: k, label: label(r), counts: { nudge: 0, lead: 0, ops: 0, total: 0 } };
-    b.counts[r.stage]++; b.counts.total++;
-    m.set(k, b);
-  }
-  const out = [...m.values()].sort((a, b) => b.counts.total - a.counts.total);
-  return cap ? out.slice(0, cap) : out;
-}
 
 /** `people` marks a chart of agents: the domain ID goes under the name, in a wider label column. */
 function BarChart({ title, sub, bars, note, people }: { title: string; sub: string; bars: Bar[]; note?: string; people?: boolean }) {
@@ -164,7 +151,7 @@ const LEAD_COLUMNS: Column<LeadRow>[] = [
 
 export default function DashboardsPage() {
   const perms = usePerms();
-  const ledger = useConsole(s => s.ledger);
+  const ledgerAgg = useConsole(s => s.ledgerAgg);
   const incidents = useConsole(s => s.incidents);
   const leads = useConsole(s => s.leads);
   const agents = useConsole(s => s.agents);
@@ -188,18 +175,18 @@ export default function DashboardsPage() {
   const incFiltering = !!(incQueues.length || incQuery.trim());
   const { rows: incidentPage, pager: incidentPager } = usePaged(shownIncidents, 25, `${incQueues.join(",")}|${incSearch.trim()}`);
   const kpis = useMemo<Kpi[]>(() => {
-    const by = (s: Stage) => ledger.filter(r => r.stage === s).length;
+    const { total, byStage, avgResponse } = ledgerTotals(ledgerAgg);
     return [
-      { label: "Call-outs (shift)", value: ledger.length, sub: "All stages · your span", level: "ok" },
-      { label: "Nudges", value: by("nudge"), sub: "Agent self-corrections", level: "ok" },
-      { label: "Leader alerts", value: by("lead"), sub: "Needed intervention", level: by("lead") > 8 ? "warn" : "ok" },
-      { label: "Ops escalations", value: by("ops"), sub: "3× rule", level: by("ops") > 0 ? "esc" : "ok" },
+      { label: "Call-outs (shift)", value: total, sub: "All stages · your span", level: "ok" },
+      { label: "Nudges", value: byStage.nudge, sub: "Agent self-corrections", level: "ok" },
+      { label: "Leader alerts", value: byStage.lead, sub: "Needed intervention", level: byStage.lead > 8 ? "warn" : "ok" },
+      { label: "Ops escalations", value: byStage.ops, sub: "3× rule", level: byStage.ops > 0 ? "esc" : "ok" },
       { label: "Open investigations", value: openInv, sub: `${incidents.length} incidents in span`, level: openInv > 0 ? "crit" : "ok" },
-      { label: "Avg leader response", value: avgResponse(ledger), sub: "Time to acknowledge", level: "ok" },
+      { label: "Avg leader response", value: avgResponse, sub: "Time to acknowledge", level: "ok" },
     ];
-  }, [ledger, incidents, openInv]);
-  const byRule = useMemo(() => tally(ledger, r => r.rule), [ledger]);
-  const byAgent = useMemo(() => tally(ledger.filter(r => !r.isFloor), r => r.agentId ?? r.agent, 8, r => r.agent), [ledger]);
+  }, [ledgerAgg, incidents, openInv]);
+  const byRule = useMemo(() => ruleBars(ledgerAgg), [ledgerAgg]);
+  const byAgent = useMemo(() => agentBars(ledgerAgg, 8), [ledgerAgg]);
 
   const incidentColumns: Column<Incident>[] = [
     // Below 1280px the Opened time folds under the incident number and the count next to the rule,
@@ -248,8 +235,8 @@ export default function DashboardsPage() {
   // A queue that has left the viewer's span (a new roster, another "View as") stops filtering.
   const queue = queueNames.includes(queuePick) ? queuePick : "";
   const leadTable = useMemo(
-    () => leadRows(agents, uid => leads[uid], uid => queuesByAgent.get(uid) ?? [], ledger, incidents, queue),
-    [agents, leads, queuesByAgent, ledger, incidents, queue],
+    () => leadRows(agents, uid => leads[uid], uid => queuesByAgent.get(uid) ?? [], ledgerAgg, incidents, queue),
+    [agents, leads, queuesByAgent, ledgerAgg, incidents, queue],
   );
 
   return (

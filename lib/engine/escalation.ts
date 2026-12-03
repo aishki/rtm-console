@@ -71,6 +71,8 @@ export interface EngineState {
   severalLobs: { uid: string; lobs: Place[] }[];
   /** Bumped on every ledger change. */
   rev: number;
+  /** Bumped when call-outs leave the ledger (a new day, a reset, a restore): a stream then sends its window and totals again. */
+  ledgerEpoch: number;
 }
 
 /** The name a nudge greets with. Gencloud names read "Last, First Middle - ID". */

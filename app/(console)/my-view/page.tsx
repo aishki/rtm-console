@@ -12,6 +12,7 @@ import type { Instance, Stage } from "@/lib/types";
 import { PurpleButton } from "@/components/ui/buttons";
 import { type Column, DataTable } from "@/components/ui/DataTable";
 import { StatusPill } from "@/components/ui/primitives";
+import { ledgerTotals } from "@/lib/ledgerAgg";
 
 const VISIBILITY: Record<Stage, string> = {
   nudge: "Private nudge, only you saw this",
@@ -63,6 +64,7 @@ export default function MyViewPage() {
   const rules = useConsole(s => s.rules);
   const leads = useConsole(s => (who ? s.leads[who] : undefined));
   const ledger = useConsole(s => s.ledger);
+  const callouts = useConsole(s => ledgerTotals(s.ledgerAgg).total);
   // The timers in My targets read the time in state, so they follow the clock.
   const t = useConsole(s => s.agentT);
   const targets = useMemo(() => (me ? myTargets(withTimes(me, t), rules) : []), [me, rules, t]);
@@ -115,7 +117,7 @@ export default function MyViewPage() {
         <div className="panel overflow-hidden">
           <div className="panel-head">
             <h2 className="panel-title">My call-outs today</h2>
-            <span className="panel-sub">{ledger.length} today · add your reason to any of them</span>
+            <span className="panel-sub">{callouts} today · add your reason to any of them</span>
           </div>
           <div className="max-h-[420px] overflow-auto">
             <DataTable columns={LOG_COLUMNS} rows={log} rowKey={r => r.n} padX={16} empty={me ? "Nothing yet. You're inside every target." : undefined} />
