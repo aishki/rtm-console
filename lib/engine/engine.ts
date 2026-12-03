@@ -304,12 +304,15 @@ export function createEngine(hooks: EngineHooks = {}, opts: EngineOptions = {}) 
     },
     /**
      * Midnight on the floor's clock: a new day. Strikes and the day's counters start again at zero
-     * and the clock is set to `t`. Call-outs and incidents carry over, open ones included, until
-     * someone acknowledges or closes them. A breach still running at midnight raises nothing new.
+     * and the clock is set to `t`. Open call-outs carry over until someone acknowledges them; acknowledged ones
+     * are dropped. Incidents carry over. A breach still running at midnight raises nothing new.
      */
     newDay(t: number) {
       S.t = t;
       carried = {}; carriedCalls = {};
+      // Yesterday's acknowledged call-outs leave memory, as a restart would leave them (PostgreSQL keeps them all):
+      // the ledger holds today's call-outs and every open one, so it no longer grows day after day.
+      S.ledger = S.ledger.filter(r => r.status === "open");
       for (const a of S.agents) {
         a.strikes = {}; a.calls = 0; a.shortCalls = 0; a.transfers = 0; a.fired = {};
         for (const r of S.rules) if (ruleApplies(r, a)) a.fired[r.id] = true;

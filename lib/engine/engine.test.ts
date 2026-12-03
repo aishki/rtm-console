@@ -202,26 +202,29 @@ describe("the 3× rule", () => {
 });
 
 describe("a new day at midnight Eastern", () => {
-  it("starts strikes again at zero and keeps yesterday's call-outs and incidents", () => {
+  it("starts strikes again at zero, keeps yesterday's open call-outs and incidents, and drops its acknowledged call-outs", () => {
     const { e, episode, agent, of } = setup();
     for (let i = 0; i < 3; i++) episode("Amara Reyes", "acw", 120);
     episode("Joshua Lim", "acw", 120);
     episode("Joshua Lim", "acw", 120);
-    e.ack(of("Joshua Lim", "acw")[1].n);
-    const before = e.S.ledger.length;
+    const acked = of("Joshua Lim", "acw")[1].n;
+    e.ack(acked);
+    const open = e.S.ledger.filter(r => r.status === "open").map(r => r.n);
+    const rev = e.S.rev;
 
     e.newDay(0);
     expect(e.S.t).toBe(0);
     expect(agent("Joshua Lim").strikes).toEqual({});
     expect(agent("Amara Reyes").strikes).toEqual({});
-    // Nothing is dropped: the unacknowledged call-out from yesterday is still open, the incident still open.
-    expect(e.S.ledger).toHaveLength(before);
-    expect(of("Joshua Lim", "acw")[0].status).toBe("open");
+    // Yesterday's acknowledged call-out leaves memory (PostgreSQL keeps it); every open one stays until acknowledged.
+    expect(e.S.ledger.map(r => r.n)).toEqual(open);
+    expect(e.S.ledger.some(r => r.n === acked)).toBe(false);
+    expect(e.S.rev).toBeGreaterThan(rev);
     expect(e.S.incidents.map(i => [i.inc, i.status])).toEqual([["INC-2026-0001", "Open"]]);
 
     // Strike 2 at 23:59 means the next breach after midnight is strike 1.
     episode("Joshua Lim", "acw", 120);
-    expect(of("Joshua Lim", "acw").map(r => r.strikes)).toEqual([1, 2, 1]);
+    expect(of("Joshua Lim", "acw").map(r => r.strikes)).toEqual([1, 2]);
     expect(of("Joshua Lim", "acw")[0].stage).toBe("nudge");
   });
 
