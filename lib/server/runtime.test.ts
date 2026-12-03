@@ -75,57 +75,32 @@ describe("connected orgs", () => {
 });
 
 describe("startConnectedOrgs", () => {
-  it("starts only the orgs with a token, one after another, the next once the previous has a roster", async () => {
+  it("starts every org with a token at once, without waiting for any roster", () => {
+    withTokens("commercial", "gbd", "specialty");
+    startConnectedOrgs();
+    expect(made.map(r => r.label)).toEqual(["commercial", "gbd", "specialty"]);
+  });
+
+  it("starts only the orgs with a token", () => {
     withTokens("commercial", "specialty");
-    const done = startConnectedOrgs();
-    await vi.advanceTimersByTimeAsync(0);
-    expect(made.map(r => r.label)).toEqual(["commercial"]);
-
-    await vi.advanceTimersByTimeAsync(60_000);
-    expect(made.map(r => r.label)).toEqual(["commercial"]);
-
-    orgRuntime("commercial")!.engine.S.rosterRev++;
-    await vi.advanceTimersByTimeAsync(1_000);
+    startConnectedOrgs();
     expect(made.map(r => r.label)).toEqual(["commercial", "specialty"]);
-    await done;
     expect(orgRuntime("gbd")).toBeUndefined();
   });
 
-  it("starts the next org after the time-out when the previous never reports a roster", async () => {
-    withTokens("commercial", "gbd");
-    const done = startConnectedOrgs({ rosterTimeoutMs: 5_000 });
-    await vi.advanceTimersByTimeAsync(4_999);
-    expect(made.map(r => r.label)).toEqual(["commercial"]);
-    await vi.advanceTimersByTimeAsync(1);
-    expect(made.map(r => r.label)).toEqual(["commercial", "gbd"]);
-    await done;
-  });
-
-  it("waits for a roster newer than the one the floor started from (a saved one does not count)", async () => {
-    withTokens("commercial", "gbd");
-    __setRuntimeFactoryForTests({ gencloud: org => { const rt = fake(org, org); rt.engine.S.rosterRev = 2; made.push(rt); return rt; } });
-    const done = startConnectedOrgs({ rosterTimeoutMs: 10_000 });
-    await vi.advanceTimersByTimeAsync(5_000);
-    expect(made.map(r => r.label)).toEqual(["commercial"]);
-    orgRuntime("commercial")!.engine.S.rosterRev++;
-    await vi.advanceTimersByTimeAsync(1_000);
-    expect(made.map(r => r.label)).toEqual(["commercial", "gbd"]);
-    await done;
-  });
-
-  it("carries on with the next org when one fails to start, and says which", async () => {
+  it("carries on with the next org when one fails to start, and says which", () => {
     withTokens("gbd", "specialty");
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
     __setRuntimeFactoryForTests({ gencloud: org => { if (org === "gbd") throw new Error("no route to host"); const rt = fake(org, org); made.push(rt); return rt; } });
-    await startConnectedOrgs();
+    startConnectedOrgs();
     expect(made.map(r => r.label)).toEqual(["specialty"]);
     expect(orgRuntime("gbd")).toBeUndefined();
     expect(error).toHaveBeenCalledWith(expect.stringContaining("gbd"), expect.stringContaining("no route to host"));
     error.mockRestore();
   });
 
-  it("starts nothing without a token", async () => {
-    await startConnectedOrgs();
+  it("starts nothing without a token", () => {
+    startConnectedOrgs();
     expect(made).toEqual([]);
   });
 });

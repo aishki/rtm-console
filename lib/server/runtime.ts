@@ -67,8 +67,6 @@ function mappingFor(org?: OrgId): NonNullable<EngineOptions["mapping"]> {
 const MAX_REPLAYS = 8;
 /** Private simulator and demo floors kept at once, across every session; past this the oldest is stopped. */
 const MAX_PRIVATE_FLOORS = 4;
-/** How long an org's start may take before the next org starts anyway. */
-const ROSTER_TIMEOUT_MS = 180_000;
 
 function createRuntime(kind: Runtime["kind"], rules: Rule[], speed: number, engineOpts: Omit<EngineOptions, "rules">, makeFeed: (engine: Engine) => FeedSource, prepare: (engine: Engine, feed: FeedSource) => void, afterTick?: (engine: Engine) => void, paused?: () => boolean): Runtime {
   const listeners = new Set<Listener>();
@@ -349,35 +347,17 @@ export function startOrg(org: OrgId): Runtime {
 }
 
 /**
- * Resolves once the floor has a roster newer than the one it started with (its reset and the roster saved last
- * time both count as the start), or after `timeoutMs`.
+ * Start every connected org's floor at once. Each org has its own token and its own paced Genesys client, and Genesys
+ * rate-limits per token, so their start-up requests do not compete. Each floor opens at once on the roster saved last
+ * time, so people can sign in on it while its live roster loads (minutes, for hundreds of queues). Starting them one
+ * after another kept a US West floor shut for up to six minutes after every restart.
  */
-function rosterOrTimeout(rt: Runtime, timeoutMs: number): Promise<void> {
-  const from = rt.engine.S.rosterRev;
-  return new Promise(resolve => {
-    const done = () => { clearInterval(poll); clearTimeout(timeout); resolve(); };
-    const poll = setInterval(() => { if (rt.engine.S.rosterRev > from) done(); }, 1000);
-    const timeout = setTimeout(done, timeoutMs);
-    poll.unref?.();
-    timeout.unref?.();
-  });
-}
-
-/**
- * Start every connected org's floor, one at a time: the next once the previous has loaded its roster, or after
- * `rosterTimeoutMs` if it never does, so the paced start-up requests of several orgs never stack.
- */
-export async function startConnectedOrgs({ rosterTimeoutMs = ROSTER_TIMEOUT_MS }: { rosterTimeoutMs?: number } = {}): Promise<void> {
-  const orgs = connectedOrgs();
-  for (const [i, org] of orgs.entries()) {
-    const wasRunning = !!registry.orgs[org];
-    let rt: Runtime;
+export function startConnectedOrgs(): void {
+  for (const org of connectedOrgs()) {
     // One org that cannot start (a bad setting, a broken saved floor) leaves the others running.
-    try { rt = startOrg(org); } catch (err) {
+    try { startOrg(org); } catch (err) {
       console.error(`Could not start the ${org} floor:`, err instanceof Error ? err.message : String(err));
-      continue;
     }
-    if (!wasRunning && i < orgs.length - 1) await rosterOrTimeout(rt, rosterTimeoutMs);
   }
 }
 

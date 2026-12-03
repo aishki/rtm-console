@@ -18,8 +18,8 @@ try {
   process.exit(1);
 }
 
-// Imported only now: the runtime registry reads the rules and counters boot() loaded. Not awaited: the orgs
-// start one after another over minutes while the server takes requests.
+// Imported only now: the runtime registry reads the rules and counters boot() loaded. Every org starts at once;
+// each loads its live roster in the background while the server takes requests.
 void import("./lib/server/runtime")
   .then(({ startConnectedOrgs }) => startConnectedOrgs())
   .catch(err => console.error("Starting the org floors failed:", err));
