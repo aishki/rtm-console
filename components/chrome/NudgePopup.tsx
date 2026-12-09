@@ -68,8 +68,11 @@ export function NudgePopup() {
   if (!nudge || (role !== "agent" && !demo)) return null;
   const text = draft.n === nudge.n ? draft.text : "";
 
-  const gotIt = () => { void attempt(api.ack(nudge.n)); close(); };
+  // A developer's sample (key 1) is not a call-out: its buttons only close it.
+  const sample = !!nudge.sample;
+  const gotIt = () => { if (!sample) void attempt(api.ack(nudge.n)); close(); };
   const sendReason = () => {
+    if (sample) { toast("info", "Sample nudge", "Nothing was sent: this was a sample."); return close(); }
     const reason = text.trim();
     if (!reason) return gotIt();
     void attempt(api.comment(nudge.n, reason, true)).then(ok => { if (ok) toast("info", "Reason sent to your TL", "Logged on the instance. It shows in the TL feed, the ledger and exports."); });
@@ -79,7 +82,7 @@ export function NudgePopup() {
   return (
     <div className="fixed bottom-6 left-6 z-[60] flex w-[360px] max-w-[calc(100vw-48px)] flex-col gap-2">
       {/* Floats over whatever the page has scrolled to, so it carries its own solid backing. */}
-      <span className="self-start rounded-pill bg-[var(--dark-purple)] px-3 py-1 text-xs font-semibold text-white shadow-[0_4px_12px_rgba(35,30,51,0.22)]">Your screen · live nudge</span>
+      <span className="self-start rounded-pill bg-[var(--dark-purple)] px-3 py-1 text-xs font-semibold text-white shadow-[0_4px_12px_rgba(35,30,51,0.22)]">{sample ? "Sample nudge · not logged" : "Your screen · live nudge"}</span>
       <div role="dialog" aria-label="Nudge" className="flex flex-col gap-3 rounded-20 bg-white p-[18px] shadow-[var(--shadow-nudge)]">
         <div className="flex items-center gap-2.5">
           <CarelonMark size={28} alt="" />

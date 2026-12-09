@@ -15,7 +15,7 @@ type Choice = OrgId | "sim" | "demo";
 const SOURCES: { id: Choice; label: string; hint: string; dot: string }[] = [
   ...ORGS.map(o => ({ id: o.id, label: o.name.replace(/^Anthem /, ""), hint: `${o.name} · Genesys ${o.region}`, dot: "var(--turquoise)" })),
   { id: "sim", label: "Simulation", hint: "Invented activity", dot: "var(--light-purple)" },
-  { id: "demo", label: "Demo", hint: "For presenting: the real queues and teams, invented people. Keys 1, 2, 3 walk the cue agent up the ladder; 0 picks another.", dot: "var(--light-purple)" },
+  { id: "demo", label: "Demo", hint: "For presenting: the real queues and teams, invented people. Keys 2, 3 walk the cue agent up the ladder (1 too, unless you are a developer: then 1 shows a sample pop-up for the view); 0 picks another.", dot: "var(--light-purple)" },
 ];
 const SWITCHES: { key: DevSwitch; label: string; hint: string }[] = [
   { key: "toasts", label: "Toasts", hint: "Toasts raised by the floor. Toasts from your own clicks still show." },
