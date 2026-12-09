@@ -7,7 +7,7 @@
 | Organization | Carelon Global Solutions PH |
 | Prepared by | Arielle Jimera |
 | Date | 2026-12-09 |
-| Status | v1.0 — Scripts tested on a local test database; not yet set up on CGSPH |
+| Status | v1.1 — Retention now deletes open call-outs and every incident older than 7 days; incident reset added |
 | Classification | Internal — Confidential |
 
 ---
@@ -29,7 +29,7 @@ The nightly retention job is the normal way the database stays small. Run a full
 
 | Level | Command | Clears | Keeps | Needs db:migrate after |
 | --- | --- | --- | --- | --- |
-| Retention · nightly | `tools/db/rtm_retention.sh` (cron) | Activity older than 7 days, after a backup | The last 7 days and today, open call-outs, open incidents, and everything Level 1 keeps | No |
+| Retention · nightly | `tools/db/rtm_retention.sh` (cron) | Activity older than 7 days, after a backup | The last 7 days and today, and everything Level 1 keeps | No |
 | 1 · Activity | `psql ... -v level=1 -f tools/db/rtm_clear_data.sql` | Call-outs, incidents, shifts, strikes, raw events, alert log, push subscriptions, sign-in sessions, audit trail | People, queues, queue map, Tower/Sub-Tower/LOB, rule overrides, rules and their edits, routes, orgs, status mapping | No |
 | 2 · Activity + floor setup | `psql ... -v level=2 -f tools/db/rtm_clear_data.sql` | Everything in Level 1, plus people, queues, queue membership, queue map, Tower/Sub-Tower/LOB, rule overrides | Regions, orgs, routes, the 14 rules with any admin edits, status mapping, migration history | No |
 | 3 · Full reset | `psql ... -f tools/db/rtm_full_reset.sql` | All 25 tables and the migration history | The database, the rtm_app and rtm_migrator logins, their passwords and grants | Yes |
@@ -51,7 +51,7 @@ Each night `rtm_retention.sh` does three things, in order, and stops at the firs
 2. **Delete activity older than 7 days.** `rtm_retention.sql` runs in one transaction: if any statement fails, nothing is deleted.
 3. **Delete old backups.** Dumps older than 30 days are removed. The newest dump is never removed.
 
-The app can keep running. The engine only writes to today's rows, open call-outs and incidents that are not closed, and retention never deletes those.
+The app can keep running. An acknowledgement, comment, incident change or alert for a call-out or incident that is gone changes nothing and fails nothing. Old open call-outs and incidents stay on screen until the app's next restart, which no longer loads them.
 
 ### 3.1 What retention deletes and keeps
 
@@ -59,17 +59,17 @@ The cutoff is the Eastern midnight 7 days before today. On 9 December it deletes
 
 | Table | Deleted when | Always kept, whatever its age |
 | --- | --- | --- |
-| monitoring_instance | Acknowledged call-out on a day before the cutoff | Open call-outs; call-outs whose incident is not Closed; the newest call-out (the app numbers new call-outs from it) |
-| incident_log | Closed incident whose call-out is deleted | Open and Investigating incidents |
+| monitoring_instance | Call-out on a day before the cutoff, open or acknowledged | The newest call-out (the app numbers new call-outs from it) |
+| incident_log | Incident on a day before the cutoff, or whose call-out is deleted, whatever its status | — |
 | notification_log | Sent before the cutoff, or its call-out is deleted | — |
 | agent_rule_state | Strikes on a day before the cutoff | — |
-| shift | Closed day before the cutoff with no call-outs or incidents left | The active day; old days that still hold a kept call-out or incident |
+| shift | Closed day before the cutoff with nothing left in it | The active day; the day of the newest call-out |
 | source_event_stream | Event before the cutoff (normally already emptied at midnight) | — |
 | audit_event | Written before the cutoff | — |
 | app_session | Expired before the cutoff | Live sessions and recently expired ones: nobody is signed out |
 | All other tables | Never | People, queues, queue map, Tower/Sub-Tower/LOB, rules, rule overrides, routes, orgs, status mapping, push subscriptions, `incident_counter` |
 
-Call-out and incident numbers carry on. They never restart or repeat, because the newest call-out and `incident_counter` are kept.
+Call-out and incident numbers carry on. They never restart or repeat, because the newest call-out and `incident_counter` are kept. To restart incident numbers on purpose, see §3.6.
 
 > **What people notice**
 > The console's history, exports and incident reports only reach back 7 days. Anything older has to come from a backup (§3.5).
@@ -124,7 +124,7 @@ ls -lh ~/rtm_backups/*.dump | tail -3   # one dump per night
 ```
 
 ```sql
-SELECT min(shift_date) AS oldest_day FROM shift;   -- about 7 days ago, unless an old call-out or incident is still open
+SELECT min(shift_date) AS oldest_day FROM shift;   -- about 7 days ago
 ```
 
 A night without "done" in the log means nothing was deleted that night, or the backup failed. See §11.
@@ -143,6 +143,21 @@ psql "$ADMIN dbname=postgres" -c "DROP DATABASE rtm_console_restore"
 
 Drop it as soon as you have what you need: it holds Domain IDs and names.
 
+### 3.6 Deleting every incident and restarting their numbers
+
+Retention keeps incidents from the last 7 days and never restarts the numbers. To delete every incident, finished or not, and start again at INC-<year>-0001, run `tools/db/rtm_reset_incidents.sql` once. Call-outs, strikes and alerts stay.
+
+The app must be stopped: the running engine holds the incidents and the counter in memory and would write the old number back. The script refuses to run while the app is connected.
+
+```bash
+bash tools/db/rtm_retention.sh                 # takes the backup first
+sudo -n -u ubuntu app-ctl stop rtm
+psql "$RTM_DB" -X -f tools/db/rtm_reset_incidents.sql
+sudo -n -u ubuntu app-ctl start rtm
+```
+
+Expect "0 incidents" and "0 counter_rows" at the end.
+
 ## 4. Table-by-table reference
 
 The database has 25 app tables plus Kysely's two migration tables. This table says what the nightly job and each level clear, and what fills each table again.
@@ -151,9 +166,9 @@ The database has 25 app tables plus Kysely's two migration tables. This table sa
 | --- | --- | --- | --- | --- |
 | source_event_stream | Today's raw feed events (agent state, call ends, queue numbers) | Genesys feed | Older rows | 1 |
 | notification_log | One row per desktop alert per browser (monthly partitions) | Engine | Older rows | 1 |
-| incident_log | Incidents (strike 3 and later), owner, notes | Engine | Closed, older | 1 |
+| incident_log | Incidents (strike 3 and later), owner, notes | Engine | Older rows | 1 |
 | incident_counter | Last incident number per year | Engine | Kept | 1 |
-| monitoring_instance | Call-outs; `instance_id` is the number on screen | Engine | Acknowledged, older | 1 |
+| monitoring_instance | Call-outs; `instance_id` is the number on screen | Engine | Older rows | 1 |
 | agent_rule_state | Strikes per agent, rule and shift | Engine | Older rows | 1 |
 | shift | One US Eastern day per org | Engine | Older, once empty | 1 |
 | push_subscription | Desktop-alert subscriptions per browser | Users | Kept | 1 |
@@ -422,19 +437,20 @@ Dumps stay in `~/rtm_backups` on CGSPH for 30 days, then the nightly job removes
 | `fe_sendauth: no password supplied` in `retention.log` | Cron has no `~/.pgpass` entry, or its mode is not 600 | Fix the line in `~/.pgpass` and `chmod 600 ~/.pgpass` |
 | `retention.log` has no line for last night | Cron did not run: `crond` stopped, or `CRON_TZ` ignored | `systemctl status crond`; check the crontab time against the server clock |
 | `pg_dump: error: ... No space left on device` | The disk is full of dumps | Free space, or lower `BACKUP_DAYS`. Nothing was deleted from the database that night |
-| A call-out older than a week is still in the database | It is open, or its incident is not Closed | By design: the engine still uses it. It goes the night after it is closed |
+| An old open call-out or incident still shows on screen | The app loaded it before retention deleted it | It goes at the app's next restart. Nothing is saved for it meanwhile |
 | `db:migrate` reports nothing to run after Level 3 | `kysely_migration` was not dropped | Re-run `rtm_full_reset.sql` as rtm_migrator; check its last query lists no tables |
 | Level 3's last query lists no tables, but tables remain | `DB_SCHEMA` is set, so the tables are in another schema | Check `\dt <schema>.*`; the scripts expect the default `public` schema |
 | Yesterday's events still in `source_event_stream` | Not related to clearing: the midnight Eastern empty did not run | Retention deletes them after a week, Level 1 at once; check the app's TRUNCATE right (§9) |
 
 ## 12. The scripts
 
-All four live in `tools/db/` and need psql 10 or later for `\if` and `\gset`. Each starts with a comment that says what it does and how to run it.
+All five live in `tools/db/` and need psql 10 or later for `\if` and `\gset`. Each starts with a comment that says what it does and how to run it.
 
 | File | What it does |
 | --- | --- |
 | `tools/db/rtm_retention.sh` | Nightly: backup, check the backup, run `rtm_retention.sql`, remove dumps older than 30 days |
-| `tools/db/rtm_retention.sql` | Deletes activity older than `keep_days` (default 7), keeps open call-outs, open incidents and the newest call-out |
+| `tools/db/rtm_retention.sql` | Deletes activity older than `keep_days` (default 7), open or not; keeps only the newest call-out |
+| `tools/db/rtm_reset_incidents.sql` | One-off: deletes every incident and restarts incident numbers at 0001. App stopped |
 | `tools/db/rtm_clear_data.sql` | Full clear, Level 1 (default) or Level 2 with `-v level=2` |
 | `tools/db/rtm_full_reset.sql` | Level 3: drops all 25 tables and the migration history |
 
