@@ -7,7 +7,7 @@
 | Organization | Carelon Global Solutions PH |
 | Prepared by | Arielle Jimera |
 | Date | 2026-12-09 |
-| Status | v1.1 — Retention now deletes open call-outs and every incident older than 7 days; incident reset added |
+| Status | v1.2 — Set-up steps as run on CGSPH on 9 Dec 2026; restore on CGSPH (app-ctl, pg_restore 19, keeping a dump) |
 | Classification | Internal — Confidential |
 
 ---
@@ -76,32 +76,63 @@ Call-out and incident numbers carry on. They never restart or repeat, because th
 
 ### 3.2 Set it up on CGSPH (once)
 
-You need the same things as for a full clear (§5): shell on CGSPH, the rtm_migrator password and the RDS certificate path.
+These are the steps used for the first run on CGSPH on 9 December 2026. Run them in the app's folder (`/dex/superapp/rtm-console`), as your own login. Nothing here needs the app stopped.
 
-1. **Store the password for the job.** psql and pg_dump read it from `~/.pgpass`, so it is never on a command line or in the crontab.
+1. **Get the scripts.** The server has local changes, so put them aside while you pull.
 
 ```bash
-echo "<DB_HOST>:5432:rtm_console:rtm_migrator:<DB_MIGRATE_PASSWORD>" >> ~/.pgpass
-chmod 600 ~/.pgpass
+cd <app-folder>
+git stash && git pull && git stash pop
+ls tools/db/rtm_retention.sh tools/db/rtm_retention.sql tools/db/rtm_reset_incidents.sql
 ```
 
-2. **Make the backup folder,** readable only by the app user. Check there is room for about 30 dumps.
+2. **Build the connection from `.env.local`.** This reads the values without printing them, and stores the rtm_migrator password in `~/.pgpass` (mode 600). The password never goes on a command line, in shell history or in the crontab.
 
 ```bash
-mkdir -p ~/rtm_backups && chmod 700 ~/rtm_backups
+v() { grep -E "^$1=" .env.local | tail -1 | cut -d= -f2- | sed -e 's/^["'\'']//' -e 's/["'\'']$//'; }
+touch ~/.pgpass && chmod 600 ~/.pgpass
+printf '%s:%s:%s:%s:%s\n' "$(v DB_HOST)" "$(v DB_PORT)" "$(v DB_NAME)" "$(v DB_MIGRATE_USER)" "$(v DB_MIGRATE_PASSWORD)" >> ~/.pgpass
+export RTM_DB="host=$(v DB_HOST) port=$(v DB_PORT) dbname=$(v DB_NAME) user=$(v DB_MIGRATE_USER) sslmode=verify-full sslrootcert=$(realpath "$(v DB_CA_CERT)")"
+```
+
+Add the `.pgpass` line once only. In a new shell, run just the `v()` and `export RTM_DB` lines again.
+
+3. **Check the connection and the tools.**
+
+```bash
+psql "$RTM_DB" -X -c "SELECT current_user, current_database();"   # rtm_migrator | rtm_console
+pg_dump --version                                                  # 17 or newer (CGSPH has 19)
+```
+
+A dump can only be restored with `pg_restore` of the same version or newer, so CGSPH's dumps are restored on CGSPH (§10).
+
+4. **Make the backup folder and check the space.** Only you can read it: the dumps hold Domain IDs and names. Allow room for about 30 dumps (the first was 39 MB).
+
+```bash
+mkdir -p -m 700 ~/rtm_backups
 df -h ~
 ```
 
-3. **Get the scripts.** Run `git pull` in the app's folder so `tools/db/rtm_retention.sh` and `tools/db/rtm_retention.sql` are there.
+5. **See what the first run will delete.**
 
-4. **Run it once by hand** and read the output.
-
-```bash
-export RTM_DB="host=<DB_HOST> port=5432 dbname=rtm_console user=rtm_migrator sslmode=verify-full sslrootcert=<DB_CA_CERT>"
-bash tools/db/rtm_retention.sh
+```sql
+SELECT count(*)                                      AS days,
+       min(shift_date)                               AS oldest_day,
+       (SELECT count(*) FROM monitoring_instance)    AS callouts,
+       (SELECT count(*) FROM monitoring_instance WHERE status = 'open')    AS open_callouts,
+       (SELECT count(*) FROM incident_log)           AS incidents
+FROM shift;
 ```
 
-Expect the backup line with its size, two rows of `..._deleted` counts, and "regions 2, orgs 3, routes 5, rules 14". The first run deletes everything older than a week, so its counts are the largest.
+6. **Run it once by hand** and keep the output in the log.
+
+```bash
+bash tools/db/rtm_retention.sh 2>&1 | tee -a ~/rtm_backups/retention.log
+```
+
+Expect, in order: the backup line with its size, two rows of `..._deleted` counts, `0 | 0` old call-outs and incidents kept with the oldest day 7 days back, "regions 2, orgs 3, routes 5, rules 14", and `done`. The first run is the largest: on 9 December 2026 it deleted 293,590 call-outs, 155,836 incidents and 46 days in about 30 seconds.
+
+7. **Optional: restart incident numbers** with §3.6, then schedule the job (§3.3). On 9 December 2026 the reset ran straight after the first retention run, with the app stopped for it: every incident deleted, the counter emptied, and the next incident is INC-2026-0001.
 
 ### 3.3 Schedule it
 
@@ -112,7 +143,8 @@ CRON_TZ=America/New_York
 30 3 * * * cd <app-folder> && RTM_DB="host=<DB_HOST> port=5432 dbname=rtm_console user=rtm_migrator sslmode=verify-full sslrootcert=<DB_CA_CERT>" bash tools/db/rtm_retention.sh >> $HOME/rtm_backups/retention.log 2>&1
 ```
 
-- If `crontab` is missing, install `cronie` and start the `crond` service.
+- CGSPH is Ubuntu: the service is `cron` (`systemctl status cron`). If `crontab` is missing, ask someone with sudo to install the `cron` package.
+- Cron does not read your shell's `RTM_DB`: write the real host and certificate path in the line. The password still comes from `~/.pgpass`.
 - If the server's cron ignores `CRON_TZ`, it uses the server clock: convert 03:30 Eastern to that time.
 - To keep a different number of days, add `KEEP_DAYS=14` (database) or `BACKUP_DAYS=60` (dumps) before `bash`.
 
@@ -151,9 +183,9 @@ The app must be stopped: the running engine holds the incidents and the counter 
 
 ```bash
 bash tools/db/rtm_retention.sh                 # takes the backup first
-sudo -n -u ubuntu app-ctl stop rtm
+sudo -n -u ubuntu app-ctl stop <app-name>
 psql "$RTM_DB" -X -f tools/db/rtm_reset_incidents.sql
-sudo -n -u ubuntu app-ctl start rtm
+sudo -n -u ubuntu app-ctl start <app-name>
 ```
 
 Expect "0 incidents" and "0 counter_rows" at the end.
@@ -202,11 +234,11 @@ You need shell access to CGSPH, the migrator login, and the team's go-ahead. Cle
 | Item | Where it is |
 | --- | --- |
 | Shell on CGSPH, in the app's folder | Private deployment note (kept outside the repo) |
-| pm2 app name | Private deployment note |
+| App name, for `app-ctl` | Private deployment note |
 | `DB_HOST`, `DB_PORT`, `DB_NAME` (rtm_console) | `.env.local` in the app's folder |
 | Migrator login: `DB_MIGRATE_USER` (rtm_migrator), `DB_MIGRATE_PASSWORD` | `.env.local`, and the team password manager |
 | RDS certificate bundle path | `DB_CA_CERT` in `.env.local` (the file Van Reservation uses) |
-| `psql` and `pg_dump`, version 17 to match the server | Install `postgresql17-client` if missing |
+| `psql`, `pg_dump` and `pg_restore`, version 17 or newer (CGSPH has 19) | Ask someone with sudo to install the PostgreSQL client if missing |
 
 **Why rtm_migrator, not rtm_app.** Emptying a table with TRUNCATE needs the table's owner. `rtm_migrator` owns every RTM table. `rtm_app` can only read and write rows, and may TRUNCATE only `source_event_stream`. The master login (vanadmin) is not the owner on RDS: it must run `SET ROLE rtm_migrator;` first. The nightly job also runs as rtm_migrator, so `pg_dump` can read every table.
 
@@ -235,8 +267,8 @@ Expect `rtm_migrator | rtm_console`. If it fails, fix the login before going on.
 2. **Stop the app.** The engine keeps today's floor in memory and writes it to the database about once a second. If it keeps running, it writes rows back while you clear, or right after.
 
 ```bash
-pm2 stop <app-name>
-pm2 status        # <app-name> must show "stopped"
+sudo -n -u ubuntu app-ctl stop <app-name>
+sudo -n -u ubuntu app-ctl status     # <app-name> must show "stopped"
 ```
 
 3. **Back up the database.** Use the same folder as the nightly dumps, so they are kept for 30 days too.
@@ -274,8 +306,8 @@ mv .rtm/queue-map.json .rtm/queue-map.json.bak
 7. **Start the app and watch the logs.**
 
 ```bash
-pm2 start <app-name>
-pm2 logs <app-name> --lines 50
+sudo -n -u ubuntu app-ctl start <app-name>
+sudo -n -u ubuntu app-ctl status     # online; run it again after 30 s, the restart count must not climb
 ```
 
 A bad setting or a database error shows as one message at start-up.
@@ -402,7 +434,7 @@ Both were true in testing: the default privileges set during the pgAdmin setup c
 
 A dump puts the database back exactly as it was when the dump was taken, at any level. It also undoes everything after it, so restore over `rtm_console` only to recover from a bad clear or lost data. To look up old records, use §3.5 instead. Restore the whole dump; do not try to restore single tables, because the foreign keys tie them together.
 
-1. Stop the app: `pm2 stop <app-name>`. Make sure the nightly job is not running (`pgrep -f rtm_retention.sh` prints nothing).
+1. Stop the app: `sudo -n -u ubuntu app-ctl stop <app-name>`. Make sure the nightly job is not running (`pgrep -f rtm_retention.sh` prints nothing).
 
 2. Restore, replacing what is there now. `--single-transaction` means it either restores fully or changes nothing.
 
@@ -415,9 +447,17 @@ pg_restore --clean --if-exists --no-owner --single-transaction \
 
 4. If you moved `.rtm/queue-map.json` aside, move it back: `mv .rtm/queue-map.json.bak .rtm/queue-map.json`.
 
-5. Start the app (`pm2 start <app-name>`) and run the query in §9.1.
+5. Start the app (`sudo -n -u ubuntu app-ctl start <app-name>`) and run the query in §9.1.
 
-Dumps stay in `~/rtm_backups` on CGSPH for 30 days, then the nightly job removes them. They hold Domain IDs and names, so never copy one to a PC, a ticket or a chat.
+Restore on CGSPH. A dump can only be read by `pg_restore` of the same version as the `pg_dump` that made it, or newer. CGSPH has version 19, so its dumps cannot be restored with older tools, such as version 17 on a PC.
+
+Restoring also undoes anything done after the dump, such as an incident reset (§3.6): run that again afterwards if it is still wanted.
+
+Dumps stay in `~/rtm_backups` on CGSPH for 30 days, then the nightly job removes them. They hold Domain IDs and names, so never copy one to a PC, a ticket or a chat. To keep one longer, copy it to a folder the job does not clean:
+
+```bash
+mkdir -p -m 700 ~/rtm_backups_keep && cp ~/rtm_backups/rtm_console_<date>_<time>.dump ~/rtm_backups_keep/
+```
 
 ## 11. Pitfalls and troubleshooting
 
@@ -428,14 +468,14 @@ Dumps stay in `~/rtm_backups` on CGSPH for 30 days, then the nightly job removes
 | --- | --- | --- |
 | `must be owner of table ...` or `permission denied` | Connected as rtm_app, or as vanadmin without `SET ROLE` | Connect as rtm_migrator, or run `SET ROLE rtm_migrator;` first |
 | `cannot truncate a table referenced in a foreign key constraint` | A hand-typed TRUNCATE that leaves out a linked table | Use the script; never add CASCADE |
-| Rows are back right after a full clear | The app was still running and its write queue flushed | Stop it with pm2, clear again, then start it |
+| Rows are back right after a full clear | The app was still running and its write queue flushed | Stop it with `app-ctl`, clear again, then start it |
 | Queue map is back after Level 2 or 3 | The app re-imported `.rtm/queue-map.json` on start | Move the file aside (§6, step 6), clear again |
 | `STOP: connected to the wrong database` or `STOP: RTM_DB points at ...` | The connection points at postgres or Van Reservation | Fix `dbname=rtm_console` in `RTM_DB` (or in the crontab line) |
 | `syntax error at or near "\"` | Script pasted into pgAdmin | Use psql, or paste only the SQL (§7) |
 | `certificate verify failed` | Wrong `sslrootcert` path | Use the `DB_CA_CERT` path from `.env.local`. Never turn verification off |
 | `too many connections for role "rtm_migrator"` | The role allows 3 connections; pgAdmin tabs hold them | Close pgAdmin tabs on rtm_console and retry. The nightly job uses 1 at a time |
 | `fe_sendauth: no password supplied` in `retention.log` | Cron has no `~/.pgpass` entry, or its mode is not 600 | Fix the line in `~/.pgpass` and `chmod 600 ~/.pgpass` |
-| `retention.log` has no line for last night | Cron did not run: `crond` stopped, or `CRON_TZ` ignored | `systemctl status crond`; check the crontab time against the server clock |
+| `retention.log` has no line for last night | Cron did not run: `crond` stopped, or `CRON_TZ` ignored | `systemctl status cron`; check the crontab time against the server clock |
 | `pg_dump: error: ... No space left on device` | The disk is full of dumps | Free space, or lower `BACKUP_DAYS`. Nothing was deleted from the database that night |
 | An old open call-out or incident still shows on screen | The app loaded it before retention deleted it | It goes at the app's next restart. Nothing is saved for it meanwhile |
 | `db:migrate` reports nothing to run after Level 3 | `kysely_migration` was not dropped | Re-run `rtm_full_reset.sql` as rtm_migrator; check its last query lists no tables |
