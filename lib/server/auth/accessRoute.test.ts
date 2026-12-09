@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  ACCESS_LOCKED_TEXT, APPLY_UNCERTAIN_TEXT, CHANGE_UNREACHABLE_TEXT, LAST_ADMIN_TEXT, LOG_FAILED_TEXT, VIEW_UNREACHABLE_TEXT, NOT_ASSOCIATE_TEXT, ROLE_DENIED_TEXT, SETTINGS_TEXT,
+  ACCESS_LOCKED_TEXT, APPLY_UNCERTAIN_TEXT, CHANGE_UNREACHABLE_TEXT, LAST_ADMIN_TEXT, LOG_FAILED_TEXT, VIEW_UNREACHABLE_TEXT, NOT_ASSOCIATE_TEXT, DEVS_ONLY_TEXT, SETTINGS_TEXT,
   type AccessView, accessCopy, accessRequest, accessView, changeAccess, refreshAccess,
 } from "./access";
 import type { AccessRole } from "./cgsone";
@@ -255,7 +255,7 @@ describe("the access view", () => {
 });
 
 describe("one change at a time", () => {
-  it("two Admins removing each other at the same moment leave one Admin", async () => {
+  it("two developers removing the last two Admins at the same moment leave one Admin", async () => {
     setFallback();
     const cgs = fakeCgsOne({ admins: ["AG11111", "AG22222"] });
     const deps = { cgs, cgsAuth: people() };
@@ -263,23 +263,23 @@ describe("one change at a time", () => {
       changeAccess("revoke", "admin", "AG22222", me("AG11111"), deps),
       changeAccess("revoke", "admin", "AG11111", me("AG22222"), deps),
     ]);
-    // The second is refused: by then its actor is no longer an Admin.
-    expect(results.map(r => r.status).sort()).toEqual([200, 403]);
-    expect(results.find(r => r.status === 403)).toEqual({ status: 403, error: ROLE_DENIED_TEXT });
+    // The second is refused on a fresh read: it would remove the last Admin.
+    expect(results.map(r => r.status)).toEqual([200, 409]);
+    expect(results[1]).toEqual({ status: 409, error: LAST_ADMIN_TEXT });
     expect((await cgs.members()).admins).toEqual(["AG11111"]);
   });
 
-  it("an Admin removed by a change queued ahead of theirs cannot make theirs (three Admins)", async () => {
+  it("losing Admin does not stop a developer's queued change: the right comes from rtmdevs", async () => {
     setFallback();
-    const cgs = fakeCgsOne({ admins: ["AG11111", "AG22222", "AG33333"] });
+    const cgs = fakeCgsOne({ admins: ["AG11111", "AG22222", "AG33333"], devs: ["AG11111", "AG22222"] });
     await refreshAccess(cgs);
     const deps = { cgs, cgsAuth: people() };
     const results = await Promise.all([
       changeAccess("revoke", "admin", "AG11111", me("AG22222"), deps), // B removes A
       changeAccess("revoke", "admin", "AG22222", me("AG11111"), deps), // A removes B, queued behind
     ]);
-    expect(results.map(r => r.status)).toEqual([200, 403]);
-    expect((await cgs.members()).admins.sort()).toEqual(["AG22222", "AG33333"]);
+    expect(results.map(r => r.status)).toEqual([200, 200]);
+    expect((await cgs.members()).admins).toEqual(["AG33333"]);
   });
 
   it("a failed change does not stop the next one", async () => {
@@ -362,25 +362,34 @@ describe("after a change", () => {
 });
 
 describe("the access route", () => {
-  it("refuses non-Admins; uses the real role", async () => {
-    const cgs = fakeCgsOne({ admins: ["AG11111"] });
+  it("refuses anyone not in rtmdevs, Admins included; any role in rtmdevs may", async () => {
+    const cgs = fakeCgsOne({ admins: ["AG11111", "AG22222"], devs: ["AG33333"] });
     const deps = { cgs, cgsAuth: people() };
-    for (const role of ["senior", "mgr", "tl", "agent"] as const) {
+    for (const role of ["admin", "senior", "mgr", "tl", "agent"] as const) {
       for (const method of ["GET", "POST", "DELETE"] as const) {
-        expect(await accessRequest(method, me("AG22222", role), { domainId: "AG33333", role: "admin" }, deps)).toEqual({ status: 403, body: { error: ROLE_DENIED_TEXT } });
+        expect(await accessRequest(method, me("AG22222", role), { domainId: "AG33333", role: "admin" }, deps)).toEqual({ status: 403, body: { error: DEVS_ONLY_TEXT } });
       }
     }
     expect(cgs.log).toHaveLength(0);
-    // An Admin viewing the floor as a Team Lead keeps their real role.
-    const asTl = me("AG11111", "admin", "Some Team Lead");
-    expect((await accessRequest("GET", asTl, {}, deps)).status).toBe(200);
-    expect((await accessRequest("POST", asTl, { domainId: "AG33333", role: "senior" }, deps)).status).toBe(200);
-    expect((await accessRequest("DELETE", asTl, { domainId: "AG33333", role: "senior" }, deps)).status).toBe(200);
+    // A developer who is an agent on the floor (or viewing as anyone) may.
+    const devAgent = me("AG33333", "agent", "u-agent");
+    expect((await accessRequest("GET", devAgent, {}, deps)).status).toBe(200);
+    expect((await accessRequest("POST", devAgent, { domainId: "AG11111", role: "senior" }, deps)).status).toBe(200);
+    expect((await accessRequest("DELETE", devAgent, { domainId: "AG11111", role: "senior" }, deps)).status).toBe(200);
     expect(cgs.log.map(r => r.action)).toEqual(["grant", "revoke"]);
   });
 
+  it("reads the groups on a first request before deciding, and refuses nobody known as a developer", async () => {
+    const cgs = fakeCgsOne({ admins: ["AG11111"], devs: ["AG11111"] });
+    expect(accessCopy().loadedAt).toBeNull();
+    expect((await accessRequest("POST", me(), { domainId: "AG33333", role: "senior" }, { cgs, cgsAuth: people() })).status).toBe(200);
+    // Managed in settings (no CGSONE): rtmdevs cannot be read, so nobody opens the screen.
+    reset();
+    expect(await accessRequest("GET", me(FALLBACK), {}, { cgs: null, cgsAuth: people() })).toEqual({ status: 403, body: { error: DEVS_ONLY_TEXT } });
+  });
+
   it("POST and DELETE read { domainId, role }; a bad role is 400", async () => {
-    const cgs = fakeCgsOne({ admins: ["AG11111"] });
+    const cgs = fakeCgsOne({ admins: ["AG11111"], devs: ["AG11111", FALLBACK] });
     const deps = { cgs, cgsAuth: people() };
     expect((await accessRequest("POST", me(), { domainId: "AG33333", role: "boss" }, deps)).status).toBe(400);
     expect((await accessRequest("POST", me(), { domainId: "AG33333" }, deps)).status).toBe(400);
@@ -392,7 +401,7 @@ describe("the access route", () => {
 
   it("GET during an outage answers the last good copy, without history", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
-    const cgs = fakeCgsOne({ admins: ["AG11111"], seniors: ["AG33333"] });
+    const cgs = fakeCgsOne({ admins: ["AG11111"], seniors: ["AG33333"], devs: ["AG11111"] });
     await refreshAccess(cgs);
     cgs.down = true;
     const r = await accessRequest("GET", me(), {}, { cgs, cgsAuth: people() });
@@ -409,7 +418,7 @@ describe("the access route", () => {
 
   it("GET answers 503 only when CGSONE is unreachable and nothing was ever read", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
-    const cgs = fakeCgsOne({ admins: ["AG11111"] });
+    const cgs = fakeCgsOne({ admins: ["AG11111"], devs: ["AG11111", FALLBACK] });
     cgs.down = true;
     expect(await accessRequest("GET", me(), {}, { cgs, cgsAuth: people() })).toEqual({ status: 503, body: { error: VIEW_UNREACHABLE_TEXT } });
     // Strict before the first read: the lists failing is enough, even when the history could be read.
@@ -429,17 +438,17 @@ describe("the access route", () => {
 describe("locked access (RTM_ACCESS_LOCKED)", () => {
   const MANAGER = "AG22222";
 
-  it("unlocked: every Admin may add and remove, and is told so", async () => {
-    const cgs = fakeCgsOne({ admins: ["AG11111"] });
+  it("unlocked: every developer may add and remove, and is told so", async () => {
+    const cgs = fakeCgsOne({ admins: ["AG11111"], devs: ["AG11111", FALLBACK] });
     const deps = { cgs, cgsAuth: people() };
     expect((await accessRequest("GET", me(), {}, deps)).body).toMatchObject({ canChange: true });
     const r = await accessRequest("POST", me(), { domainId: "AG33333", role: "senior" }, deps);
     expect(r).toMatchObject({ status: 200, body: { canChange: true } });
   });
 
-  it("locked: an Admin not named a manager sees the lists but may not add or remove", async () => {
+  it("locked: a developer not named a manager sees the lists but may not add or remove", async () => {
     setLock(true, MANAGER);
-    const cgs = fakeCgsOne({ admins: ["AG11111", MANAGER], seniors: ["AG33333"] });
+    const cgs = fakeCgsOne({ admins: ["AG11111", MANAGER], seniors: ["AG33333"], devs: ["AG11111", MANAGER] });
     const deps = { cgs, cgsAuth: people() };
     const view = await accessRequest("GET", me(), {}, deps);
     expect(view).toMatchObject({ status: 200, body: { canChange: false } });
@@ -450,9 +459,9 @@ describe("locked access (RTM_ACCESS_LOCKED)", () => {
     expect(cgs.stored.senior).toEqual(["AG33333"]);
   });
 
-  it("locked: a named manager who is an Admin may add and remove", async () => {
+  it("locked: a named manager who is a developer may add and remove", async () => {
     setLock(true, MANAGER);
-    const cgs = fakeCgsOne({ admins: ["AG11111", MANAGER] });
+    const cgs = fakeCgsOne({ admins: ["AG11111", MANAGER], devs: ["AG11111", MANAGER] });
     const deps = { cgs, cgsAuth: people() };
     expect((await accessRequest("GET", me(MANAGER), {}, deps)).body).toMatchObject({ canChange: true });
     expect(await accessRequest("POST", me(MANAGER), { domainId: "AG33333", role: "senior" }, deps)).toMatchObject({ status: 200, body: { canChange: true } });
@@ -460,15 +469,15 @@ describe("locked access (RTM_ACCESS_LOCKED)", () => {
     expect(cgs.log.map(r => r.action)).toEqual(["grant", "revoke"]);
   });
 
-  it("locked: a named manager who is not an Admin still may not open the screen", async () => {
+  it("locked: a named manager who is not a developer still may not open the screen", async () => {
     setLock(true, MANAGER);
-    const deps = { cgs: fakeCgsOne({ admins: ["AG11111"] }), cgsAuth: people() };
-    expect(await accessRequest("GET", me(MANAGER, "senior"), {}, deps)).toEqual({ status: 403, body: { error: ROLE_DENIED_TEXT } });
+    const deps = { cgs: fakeCgsOne({ admins: ["AG11111", MANAGER], devs: ["AG11111"] }), cgsAuth: people() };
+    expect(await accessRequest("GET", me(MANAGER), {}, deps)).toEqual({ status: 403, body: { error: DEVS_ONLY_TEXT } });
   });
 
   it("locked with no managers named: nobody may add or remove", async () => {
     setLock(true);
-    const deps = { cgs: fakeCgsOne({ admins: ["AG11111"] }), cgsAuth: people() };
+    const deps = { cgs: fakeCgsOne({ admins: ["AG11111"], devs: ["AG11111", FALLBACK] }), cgsAuth: people() };
     expect((await accessRequest("GET", me(FALLBACK), {}, deps)).body).toMatchObject({ canChange: false });
     expect((await accessRequest("POST", me(FALLBACK), { domainId: "AG33333", role: "senior" }, deps)).status).toBe(403);
   });

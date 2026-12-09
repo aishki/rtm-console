@@ -51,7 +51,8 @@ describe("initIdentity", () => {
     const S = engine.S;
     const admin = initIdentity(S, ME, canViewAs(ME, new Set(["AG12345"])));
     expect(admin.people).not.toBeNull();
-    expect(admin.me).toEqual({ name: "Ada Admin", domainId: "AG12345", role: "admin" });
+    expect(admin.me).toEqual({ name: "Ada Admin", domainId: "AG12345", role: "admin", dev: true });
+    expect(initIdentity(S, ME, false).me.dev).toBe(false);
     expect(initIdentity(S, ME, canViewAs(ME, new Set())).people).toBeNull();
     const agent = initIdentity(S, AGENT_ME, canViewAs(AGENT_ME, new Set(["AG12345"])));
     expect(agent.people).toBeNull();

@@ -37,7 +37,7 @@ interface ConsoleState extends ConsoleData {
   cueAgent: string | null;
   canCue: boolean;
   /** The signed-in person (real role), for the header. */
-  me: { name: string; domainId: string; role: Role } | null;
+  me: { name: string; domainId: string; role: Role; dev: boolean } | null;
   toasts: ToastItem[];
   nudge: NudgeEvent | null;
   toast(kind: ToastKind, title: string, body: string): void;

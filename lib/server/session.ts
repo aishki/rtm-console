@@ -12,7 +12,7 @@ export type { Denied, Me };
 
 /**
  * Only a developer (a member of cgsone's rtmdevs group, as last read) may use "View as", whatever their real role. Permissions
- * follow the role viewed as, so a developer viewing as an Admin acts as one (the Access screen still goes by the real role).
+ * follow the role viewed as, so a developer viewing as an Admin acts as one (the Access screen is for developers too, whatever role they view as).
  */
 export const canViewAs = (me: Pick<Me, "domainId">, devs: Set<string> = accessLists().devs): boolean => devs.has(me.domainId);
 

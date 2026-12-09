@@ -16,7 +16,7 @@ const ROLE_OPTIONS: SelectOption<AccessRole>[] = [
 
 const messageOf = (e: unknown) => (e instanceof Error ? e.message : "That did not go through. Try again.");
 
-/** Admins only: who holds Admin and Senior Leader access, add and remove them, and the history of changes. */
+/** Developers (rtmdevs) only: who holds Admin and Senior Leader access, add and remove them, and the history of changes. */
 export function AccessScreen() {
   const [view, setView] = useState<AccessPage | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);

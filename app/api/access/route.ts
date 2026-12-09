@@ -3,8 +3,8 @@ import { cgsAuth } from "@/lib/server/auth/cgsauth";
 import { cgsOne } from "@/lib/server/auth/cgsone";
 import { readJson, signedIn } from "@/lib/server/guard";
 
-// The Access screen: who are Admins and Senior Leaders, and changes to that. Signed-in Admins only, on their real role
-// (an Admin viewing as someone else still may; nobody else may). Everything answered is decided in lib/server/auth/access.ts.
+// The Access screen: who are Admins and Senior Leaders, and changes to that. Developers (cgsone's rtmdevs group) only,
+// whatever their role or the role they view as. Everything answered is decided in lib/server/auth/access.ts.
 
 async function answer(method: "GET" | "POST" | "DELETE", req?: Request): Promise<Response> {
   const session = await signedIn();
