@@ -6,8 +6,8 @@
 --
 -- Keeps today and the keep_days Eastern days before it (default 7), and
 -- deletes older rows from:
---   monitoring_instance  acknowledged call-outs
---   incident_log         closed incidents
+--   monitoring_instance  call-outs, open or acknowledged
+--   incident_log         incidents, whatever their status
 --   notification_log     alerts sent before the cutoff
 --   agent_rule_state     strikes
 --   shift                closed days with nothing left in them
@@ -16,15 +16,16 @@
 --   app_session          sign-in sessions that expired before the cutoff
 --
 -- Never deletes, whatever their age:
---   - open call-outs, and call-outs whose incident is not Closed: the
---     engine loads them at start-up and still updates them;
 --   - the newest call-out: the app numbers new call-outs from it;
 --   - people, queues, the queue map, Tower/Sub-Tower/LOB, rules, rule
 --     overrides, routes, orgs, status mapping, push subscriptions and
 --     incident_counter (so call-out and incident numbers never repeat).
 --
--- Safe while the app is running: the engine never writes to the rows
--- this deletes. Needs DELETE on those tables (rtm_migrator has it).
+-- Safe while the app is running: an ack, comment, incident change or alert
+-- for a call-out or incident that is gone changes nothing and fails nothing
+-- (lib/store/floor.ts). The engine keeps showing old open call-outs and
+-- incidents until its next restart, which no longer loads them.
+-- Needs DELETE on those tables (rtm_migrator has it).
 --
 -- Usage:
 --   psql "<connection>" -X -v keep_days=7 -f rtm_retention.sql
@@ -68,10 +69,7 @@ WITH old AS (
   FROM monitoring_instance mi
   JOIN shift s ON s.shift_id = mi.shift_id
   WHERE s.shift_date < :'cutoff_date'
-    AND mi.status = 'acked'
     AND mi.instance_id < (SELECT max(instance_id) FROM monitoring_instance)
-    AND NOT EXISTS (SELECT 1 FROM incident_log il
-                    WHERE il.instance_id = mi.instance_id AND il.status <> 'Closed')
 ),
 alerts AS (
   DELETE FROM notification_log
@@ -80,7 +78,10 @@ alerts AS (
   RETURNING 1
 ),
 incidents AS (
-  DELETE FROM incident_log WHERE instance_id IN (SELECT instance_id FROM old) RETURNING 1
+  DELETE FROM incident_log
+  WHERE instance_id IN (SELECT instance_id FROM old)
+     OR shift_id IN (SELECT shift_id FROM shift WHERE shift_date < :'cutoff_date')
+  RETURNING 1
 ),
 callouts AS (
   DELETE FROM monitoring_instance WHERE instance_id IN (SELECT instance_id FROM old) RETURNING 1
@@ -121,7 +122,7 @@ SELECT (SELECT count(*) FROM strikes)  AS strikes_deleted,
 COMMIT;
 
 \echo
-\echo '== Kept from before the cutoff (open call-outs, open incidents, the newest call-out) =='
+\echo '== Kept from before the cutoff (only the newest call-out, if it is old) =='
 SELECT (SELECT count(*) FROM monitoring_instance mi JOIN shift s ON s.shift_id = mi.shift_id
          WHERE s.shift_date < :'cutoff_date') AS old_callouts_kept,
        (SELECT count(*) FROM incident_log il JOIN shift s ON s.shift_id = il.shift_id
