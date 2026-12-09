@@ -1,5 +1,18 @@
 import { describe, expect, it } from "vitest";
-import { actor } from "./floor";
+import { IN_CHUNK, actor, batches } from "./floor";
+
+describe("batches", () => {
+  it("splits a list into batches no bigger than one statement should take, keeping every item in order", () => {
+    const xs = Array.from({ length: IN_CHUNK * 2 + 1 }, (_, i) => i);
+    const out = batches(xs);
+    expect(out.map(b => b.length)).toEqual([IN_CHUNK, IN_CHUNK, 1]);
+    expect(out.flat()).toEqual(xs);
+  });
+
+  it("makes no batch from an empty list", () => {
+    expect(batches([])).toEqual([]);
+  });
+});
 
 describe("actor", () => {
   it("names the person and role acted as, and the signed-in Domain ID", () => {
