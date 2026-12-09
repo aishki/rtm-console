@@ -5,11 +5,12 @@ import { accessLock } from "./accessLock";
 import { fallbackAdmins } from "./fallback";
 import type { Me } from "./sessions";
 
-// The Admins and Senior Leaders as last read from CGSONE, kept in memory so every sign-in and request stays synchronous.
+// The Admins, Senior Leaders and developers (rtmdevs) as last read from CGSONE, kept in memory so every sign-in and request stays synchronous.
 // On globalThis: instrumentation (boot) and route bundles load separate copies of this module.
 interface AccessState {
   admins: Set<string>;
   seniors: Set<string>;
+  devs: Set<string>;
   loadedAt: Date | null;
   timer?: ReturnType<typeof setInterval>;
   /** True while the last successful read had both groups empty (so the warning is logged on change only). */
@@ -18,29 +19,30 @@ interface AccessState {
   gen: number;
 }
 const g = globalThis as unknown as { __accessCopy?: AccessState };
-const state = (): AccessState => (g.__accessCopy ??= { admins: new Set(), seniors: new Set(), loadedAt: null, gen: 0 });
+const state = (): AccessState => (g.__accessCopy ??= { admins: new Set(), seniors: new Set(), devs: new Set(), loadedAt: null, gen: 0 });
 
 export const REFRESH_MS = 60_000;
 export const FIRST_READ_MS = 5_000;
 
-export const accessCopy = (): { admins: Set<string>; seniors: Set<string>; loadedAt: Date | null } => {
+export const accessCopy = (): { admins: Set<string>; seniors: Set<string>; devs: Set<string>; loadedAt: Date | null } => {
   const s = state();
-  return { admins: s.admins, seniors: s.seniors, loadedAt: s.loadedAt };
+  return { admins: s.admins, seniors: s.seniors, devs: s.devs, loadedAt: s.loadedAt };
 };
 
-/** Reads both groups (from `given`, else this process's CGSONE). On success replaces the copy and returns true; on failure logs, keeps the last good copy and returns false. */
+/** Reads the groups (from `given`, else this process's CGSONE). On success replaces the copy and returns true; on failure logs, keeps the last good copy and returns false. */
 export async function refreshAccess(given?: CgsOne | null): Promise<boolean> {
   try {
     // Inside the try: opening the client can throw too, and that must keep the last good copy as well.
     const cgs = given === undefined ? cgsOne() : given;
     if (!cgs) return false;
     const startedAt = state().gen;
-    const { admins, seniors } = await cgs.members();
+    const { admins, seniors, devs } = await cgs.members();
     const s = state();
     // A change landed while this read was in flight: the read may predate it, so it must not overwrite the newer copy.
     if (s.gen !== startedAt) return false;
     s.admins = new Set(admins);
     s.seniors = new Set(seniors);
+    s.devs = new Set(devs);
     s.loadedAt = new Date();
     const empty = admins.length === 0 && seniors.length === 0;
     if (empty && !s.empty) {

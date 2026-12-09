@@ -55,7 +55,6 @@ npm run dev        # http://localhost:3000
 | `DB_SSLMODE`, `DB_CA_CERT` | TLS to the database. `verify-full` by default; `disable` for the local container. `DB_CA_CERT` adds a certificate authority, such as the RDS bundle. |
 | `DB_MIGRATE_USER`, `DB_MIGRATE_PASSWORD` | The login `npm run db:migrate` uses instead of `DB_USER` (`rtm_migrator` in production, while `DB_USER` is `rtm_app`). Both or neither. The app never uses it. |
 | `NEXT_PUBLIC_FEED` | **No longer used.** The setting is still accepted, but nothing reads it: every org with a token starts at boot, and each person chooses their own floor (see "Choosing a floor"). Remove it from `.env.local`. |
-| `NEXT_PUBLIC_VIEW_AS=1` | Switches on the "View as" role selector, for signed-in Admins only. Without it nobody can view as another role; sign-in works either way. Leave it off in production. |
 | `GENESYS_TOKEN` | Hand-grabbed supervisor bearer token for **Anthem Commercial** from the browser DevTools Network tab (Authorization header of an api.mypurecloud.com request). Short-lived. Seeds Commercial's first start only: a token pasted on `/admin/token` replaces it (see "Refreshing the Genesys token"). `GBD_TOKEN` and `SPECIALTY_TOKEN` do the same for Anthem GBD and Anthem Specialty. |
 | `RTM_ADMIN_SECRET` | Secret for `/admin/token`, at least 16 characters. While unset, the page refuses every request. |
 | `MONGODB_URI_CGSAUTH` | The CGSAuth MongoDB connection string, where Domain IDs and passwords are checked (see "Sign-in"). The address must name its database (`.../cgsauth`), and be `mongodb+srv://` or carry `tls=true`; a plain `mongodb://` without TLS is refused outside development and test. **While unset, sign-in answers "unavailable" and nobody can get in.** Quote it in `.env.local`. Never commit the real one. |
@@ -83,13 +82,12 @@ The brand logo PNGs are in `public/assets/logos/`: `carelon-global-solutions.png
 
 ### The dev bar
 
-In `next dev` a dark strip with a striped edge sits above the navbar. It holds the developer controls, so the context bar under the navbar keeps only what production needs (role, desktop-alert opt-in, feed status, shift clock):
+In `next dev` a dark strip with a striped edge sits above the navbar. It holds the developer controls, so the context bar under the navbar keeps only what production needs (role, desktop-alert opt-in, feed status, shift clock). "View as" is not here: it sits in the context bar, in place of the role, for developers only (see "Sign-in"), in every build.
 
-- **View as:** the role and person to view the console as. Only for a signed-in Admin, and only with `NEXT_PUBLIC_VIEW_AS=1`.
 - **Data:** the floor choice (below): an org, the Simulator or the Demo floor. It changes only your own view.
 - **Notifications:** switches that mute floor toasts, the nudge pop-up and desktop alerts in this browser. Toasts from your own clicks still show. The choice is saved in the browser.
 
-Production builds never show the bar, and every notification stays on there. It is marked `TODO(prod)` in `components/chrome/DevBar.tsx` and `lib/client/devSettings.ts` for removal before go-live. That also means a production build has no "View as" strip.
+Production builds never show the bar, and every notification stays on there. It is marked `TODO(prod)` in `components/chrome/DevBar.tsx` and `lib/client/devSettings.ts` for removal before go-live.
 
 ### Choosing a floor
 
@@ -113,14 +111,14 @@ People sign in on `/` with their Domain ID and their CGS One App password, check
 - **Roles.** CGSAuth confirms who someone is, not what they may do. The role is worked out per org (`identify()` and `identifyAcross()` in `lib/engine/identity.ts`) and taken from the floor being viewed: Domain IDs in the Admin group (see "Access") or in `RTM_ADMIN_IDS` are Admin and in the Senior Leader group Senior Leader (the higher role wins if both match); IDs in those lists get their role without being on the floor; otherwise the Domain ID is matched against the floor's Genesys names (`domainIdOf()` in `lib/engine/format.ts` reads the ID from the end of a name such as "Lee, Ann - AG12345"), and someone with direct reports on the floor is a Team Lead, above a Team Lead a Manager, else an Agent. A Domain ID on no list and on no org's floor is turned away at sign-in with the same "We could not find that Domain ID" text, so the screen does not say who works there. Someone already signed in who later loses access sees "You do not have access to this floor." Just after a restart, before the rosters load (or while an org with a token is still loading), the console says it is starting. Known trade-off: a person's membership of an org is matched on the Domain ID at the end of their Genesys display name in that org, so a misnamed account in one org gets its role on that org's floor; renaming needs that org's Genesys admin.
 - **Audit.** Every sign-in attempt is written to CGSAuth's `loginauditlogs` (`success`, `bad_password`, `password_locked`, `rate_limited`; `app: "rtm"`), best effort: a failed write is logged and never blocks sign-in. The console writes only `loginthrottles` and `loginauditlogs` in CGSAuth, and never stores or logs a password. Changes the console audits in PostgreSQL keep the person's Domain ID in `audit_event.actor_domain_id`.
 - **Sign-out** (`POST /api/logout`, always 200) deletes the session, clears the cookie and the "View as" cookie, and deletes that session's desktop-alert subscriptions, so the next person on a shared PC inherits neither.
-- **View as.** Only a signed-in Admin, and only with `NEXT_PUBLIC_VIEW_AS=1`, may view the console as another role or person (`rtm_view` cookie). The Admin's real role decides, so one viewing as a Team Lead can switch back.
+- **View as** is for developers only: members of the `rtmdevs` group in CGS One's `customgroups` collection, managed in CGS One (RTM never writes it). A developer can view the console as any role and person (`rtm_view` cookie), whatever their own role, and acts with that role's permissions; the Access screen still goes by their real role. Membership is read with the access groups (every minute), not the role viewed as, so a developer viewing as a Team Lead can switch back. Without `MONGODB_URI_CGSONE` nobody can use it.
 - Static files the sign-in screen needs (`/_next/static`, `/assets`, `/sw.js`) stay reachable. Everything else goes through `proxy.ts`, which only checks the cookie's shape; each route then checks the session in the database.
 
 ### Access
 
 Admins and Senior Leaders are managed on the **Access** tab, visible to Admins only. The API goes by the signed-in person's real role, so an Admin viewing as someone else still may use it; the tab itself is only shown while an Admin is viewing as themselves. Managers, Team Leads and agents still come from the Genesys reporting lines.
 
-- **Where they live.** In CGS One's MongoDB (`MONGODB_URI_CGSONE`): the groups `rtmadmins` (Admin) and `rtmseniors` (Senior Leader) in the `customgroups` collection, `{ name, members, createdAt, updatedAt }`. Members are read trimmed and upper-cased, so a member added from CGS One's own screens in lower case still counts.
+- **Where they live.** In CGS One's MongoDB (`MONGODB_URI_CGSONE`): the groups `rtmadmins` (Admin) and `rtmseniors` (Senior Leader) in the `customgroups` collection (also `rtmdevs`, read only, for "View as"), `{ name, members, createdAt, updatedAt }`. Members are read trimmed and upper-cased, so a member added from CGS One's own screens in lower case still counts.
 - **Log first.** Every change writes a row to CGS One's role-grant log (`rolegrantlogs`: `app: "RTM"`, grant or revoke, the role, the person, who approved it, when) before the group is touched. If the row cannot be written, the change is refused ("We could not record this access change, so it was not applied. Please try again."). A grant also checks that the person is an active CGSAuth associate ("Associate not found" otherwise). The console writes nothing else in CGS One.
 - **When it applies.** On the person's next request: roles are worked out on every request. The server keeps one copy of the groups in memory, refreshed from CGS One every minute and straight after each change. At start-up it waits up to 5 seconds for the first read before the org floors start.
 - **Locking changes.** With `RTM_ACCESS_LOCKED=true`, only the Admins named in `RTM_ACCESS_MANAGERS` may add or remove people; every other Admin sees the lists and history with **Add person** and **Remove** disabled and a note saying why, and the API refuses their changes. Unset or `"false"`: every Admin may.
@@ -272,7 +270,6 @@ Implemented in `lib/feed/GencloudFeed.ts`. It establishes a WebSocket connection
 #### Run instructions
 
 1. **Environment:**
-   - `NEXT_PUBLIC_VIEW_AS=1` (optional: lets a signed-in Admin use "View as")
    - `GENESYS_TOKEN`: hand-grabbed supervisor bearer token from the browser DevTools Network tab. Grab it from the Authorization header of any api.mypurecloud.com request. Short-lived (typically 8 hours). On bootstrap failure (e.g., expired token), the feed stays silent; paste a fresh token on `/admin/token`.
    - `GENCLOUD_API_BASE`: e.g., `https://api.mypurecloud.com`
    - `RTM_VIEW_CONFIG_ID`: saved "CSBDProviderData" view ID (default: `9c9f8fd2-acab-4282-9442-ddba152f9c18` for the 90-queue voice-floor view). Only used until a queue map is uploaded.
@@ -334,7 +331,7 @@ This is the working mapping until WFM agrees the list (data-architecture.md, dec
 Built on `feat/cgsauth-sign-in` (not yet merged or deployed); see [Sign-in](#sign-in) for how it behaves. `readSession()` in `lib/server/session.ts` returns the signed-in person's `Session` (`{ sid, me, view }`), a `Denied` object (signed in but not let onto the floor), or `null`. Everything downstream (`authorize()`, scoping, the stream) depends only on that.
 
 - `lib/server/auth/` holds the CGSAuth client (`cgsauth.ts`), the sign-in flow (`login.ts`), sessions (`sessions.ts`), the rate limits (`limits.ts`) and the cookie rules (`cookie.ts`). Sessions live in `app_session`. Two migrations must run before the deploy: `1794190000000_sign_in` (that table, and `audit_event.actor_domain_id`) and `1794190000001_push_signed_in` (desktop-alert subscriptions now carry `domain_id` and `session_hash`; it deletes the saved ones, so each browser registers again).
-- `who` is the person's uid on the floor being viewed. `resolveView()` still snaps an unknown uid onto the first person for a role. An Admin's "View as" can reach that, and so could anyone whose stream outlived a floor change, which is why `/api/stream` ends a stream when its session's floor changes and after about five minutes (`lib/server/streamLife.ts`): the browser reconnects and is identified afresh.
+- `who` is the person's uid on the floor being viewed. `resolveView()` still snaps an unknown uid onto the first person for a role. A developer's "View as" can reach that, and so could anyone whose stream outlived a floor change, which is why `/api/stream` ends a stream when its session's floor changes and after about five minutes (`lib/server/streamLife.ts`): the browser reconnects and is identified afresh.
 - Still to do: CSRF protection beyond SameSite=Lax; a screen to edit the Admin and Senior lists; CGSPH egress to Atlas and the production CGSAuth address; regenerate `lib/db/schema.ts` and run the migrations up, down and up plus the PostgreSQL integration suite on a real database (none ran in development); an end-to-end browser sign-in with a real account.
 
 ### 3. Persistence
@@ -357,9 +354,9 @@ All routes are under `/api`. Errors are `{ "error": string }`. Every route excep
 
 | Route | Who | Request | Response |
 | --- | --- | --- | --- |
-| `GET /session` | signed in | | `{ view, viewAs }`. `viewAs` is true for an Admin while View as is on. |
-| `POST /session` | signed-in Admin, View as on | `{ role, who? }` | `{ view }`. 400 unknown role, 403 for anyone else. |
-| `GET /session/states` | signed-in Admin, View as on | | `{ states }`: every agent's current state by name, for the "View as" person search. Not scoped. |
+| `GET /session` | signed in | | `{ view, viewAs }`. `viewAs` is true for a developer (`rtmdevs`). |
+| `POST /session` | developer (`rtmdevs`) | `{ role, who? }` | `{ view }`. 400 unknown role, 403 for anyone else. |
+| `GET /session/states` | developer (`rtmdevs`) | | `{ states }`: every agent's current state by name, for the "View as" person search. Not scoped. |
 | `GET /stream` | signed in | | Server-sent events, see below |
 | `GET /access` | signed-in Admin (real role) | | `{ admins, seniors, history, managedIn: "cgsone" \| "settings" }`; a person is `{ domainId, name, source: "cgsone" \| "settings" }`; `history` is the last 100 changes, newest first, or empty with `historyUnavailable` during an outage. 403 not an Admin, 503 CGS One cannot be reached and nothing was ever read. |
 | `POST /access` | signed-in Admin (real role) | `{ domainId, role: "admin" \| "senior" }` | the updated lists. 400 invalid ID or role, 403 not an Admin, 404 "Associate not found", 409 already in the group, 500 the change could not be recorded (not applied), 503 CGS One unreachable or not connected (settings mode). |

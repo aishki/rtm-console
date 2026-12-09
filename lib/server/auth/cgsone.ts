@@ -2,18 +2,20 @@ import { MongoClient, MongoServerError, type Collection, type Document } from "m
 import { env, mongoDbName } from "@/lib/env";
 import { normalizeDomainId } from "./domainId";
 
-// CGSONE's MongoDB, shared with cgsone: RTM's two access groups and the log of changes to them.
-// Written here: `customgroups` (members of rtmadmins / rtmseniors only) and `rolegrantlogs` (app "RTM").
+// CGSONE's MongoDB, shared with cgsone: RTM's two access groups, its developers group and the log of changes to the access groups.
+// Written here: `customgroups` (members of rtmadmins / rtmseniors only) and `rolegrantlogs` (app "RTM"). rtmdevs is only read.
 // Collection names are copied from cgsone's own admin code; they were not confirmed against the live database.
 
 export type AccessRole = "admin" | "senior";
 export const GROUP: Record<AccessRole, "rtmadmins" | "rtmseniors"> = { admin: "rtmadmins", senior: "rtmseniors" };
+/** RTM's developers: they may use "View as". Managed in cgsone, never from RTM's Access screen. */
+export const DEV_GROUP = "rtmdevs";
 
 export interface GrantRow { action: "grant" | "revoke"; role: AccessRole; targetDomainId: string; approvedBy: string; approvedAt: Date }
 
 export interface CgsOne {
   /** Normalised Domain IDs in each group. A missing group has no members. */
-  members(): Promise<{ admins: string[]; seniors: string[] }>;
+  members(): Promise<{ admins: string[]; seniors: string[]; devs: string[] }>;
   /** Logs first, then adds. "already" when the Domain ID is a member. Throws AccessLogError (nothing changed) or AccessApplyError (logged, not applied). */
   grant(role: AccessRole, domainId: string, by: string): Promise<"granted" | "already">;
   /** Logs first, then removes every spelling. "absent" when it was not a member. Throws as grant does. */
@@ -84,17 +86,21 @@ class MongoCgsOne implements CgsOne {
     return this.client.db().collection(name);
   }
 
-  private async stored(role: AccessRole): Promise<unknown[]> {
+  private stored(role: AccessRole): Promise<unknown[]> {
+    return this.storedIn(GROUP[role]);
+  }
+
+  private async storedIn(group: string): Promise<unknown[]> {
     const doc = await this.col(COLLECTIONS.groups).findOne(
-      { name: { $eq: GROUP[role] } },
+      { name: { $eq: group } },
       { projection: { _id: 0, members: 1 } },
     );
     return Array.isArray(doc?.members) ? doc.members : [];
   }
 
   async members() {
-    const [admins, seniors] = await Promise.all([this.stored("admin"), this.stored("senior")]);
-    return { admins: normaliseMembers(admins), seniors: normaliseMembers(seniors) };
+    const [admins, seniors, devs] = await Promise.all([this.stored("admin"), this.stored("senior"), this.storedIn(DEV_GROUP)]);
+    return { admins: normaliseMembers(admins), seniors: normaliseMembers(seniors), devs: normaliseMembers(devs) };
   }
 
   private async log(action: "grant" | "revoke", role: AccessRole, id: string, by: string) {

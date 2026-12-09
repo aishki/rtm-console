@@ -95,7 +95,8 @@ describe("resolveSession", () => {
     agents: [{ id: 0, uid: "u-ann", name: "Agent, Ann - AG12345" } as Floor["agents"][number]],
     people: {},
   };
-  const lists = { admins: new Set(["AG99999"]), seniors: new Set<string>() };
+  const lists = { admins: new Set(["AG99999"]), seniors: new Set<string>(), devs: new Set<string>() };
+  const withDevs = (...devs: string[]) => ({ ...lists, devs: new Set(devs) });
   const ann = [{ org: "commercial" as const, role: "agent" as const, who: "u-ann" }];
   const allOrgs = (role: "admin" | "senior") => (["commercial", "gbd", "specialty"] as const).map(org => ({ org, role, who: null }));
   const sessionsWith = (setSessionFloor: () => Promise<void> = async () => {}, deleted: string[] = []) => ({
@@ -105,7 +106,7 @@ describe("resolveSession", () => {
   });
   const deps = (over: Partial<Parameters<typeof resolveSession>[1]> = {}) => ({
     cgs: cgsWith(), sessions: sessionsWith(), floors: [{ org: "commercial" as const, floor }], privateExists: () => false,
-    lists, viewAs: true, viewCookie: null, ...over,
+    lists, viewCookie: null, ...over,
   });
 
   it("names the person from the floor and views as themselves", async () => {
@@ -157,20 +158,28 @@ describe("resolveSession", () => {
   it("has no access when no org is connected and the Domain ID is not listed", async () => {
     expect(await resolveSession(row(), deps({ floors: [] }), t0)).toEqual({ denied: "no-access" });
   });
-  it("lets an Admin view as someone else when View as is on", async () => {
+  it("lets a developer who is an Admin view as someone else", async () => {
     const view = { role: "tl" as const, who: "u-tl" };
-    const r = await resolveSession(row({ domainId: "AG99999" }), deps({ floors: [], viewCookie: view }), t0);
+    const r = await resolveSession(row({ domainId: "AG99999" }), deps({ floors: [], viewCookie: view, lists: withDevs("AG99999") }), t0);
     expect(r).toEqual({
       me: { domainId: "AG99999", name: "Test Agent", role: "admin", who: null, org: "commercial" },
       view, floor: "commercial", orgs: allOrgs("admin"),
     });
   });
-  it("ignores the view cookie when View as is off", async () => {
-    const r = await resolveSession(row({ domainId: "AG99999" }), deps({ viewAs: false, viewCookie: { role: "tl", who: "u-tl" } }), t0);
+  it("lets a developer view as someone else whatever their own role", async () => {
+    const view = { role: "admin" as const, who: null };
+    const r = await resolveSession(row(), deps({ viewCookie: view, lists: withDevs(ID) }), t0);
+    expect(r).toEqual({
+      me: { domainId: ID, name: "Test Agent", role: "agent", who: "u-ann", org: "commercial" },
+      view, floor: "commercial", orgs: ann,
+    });
+  });
+  it("ignores the view cookie for an Admin who is not a developer", async () => {
+    const r = await resolveSession(row({ domainId: "AG99999" }), deps({ viewCookie: { role: "tl", who: "u-tl" } }), t0);
     expect(r && "view" in r && r.view).toEqual({ role: "admin", who: null });
   });
-  it("ignores the view cookie for anyone but an Admin", async () => {
-    const r = await resolveSession(row(), deps({ viewCookie: { role: "admin", who: null } }), t0);
+  it("ignores the view cookie for anyone not a developer", async () => {
+    const r = await resolveSession(row(), deps({ viewCookie: { role: "admin", who: null }, lists: withDevs("AG99999") }), t0);
     expect(r && "view" in r && r.view).toEqual({ role: "agent", who: "u-ann" });
   });
 

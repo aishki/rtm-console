@@ -37,25 +37,28 @@ const AGENT_ME = { domainId: "AG23456", name: "Amara Reyes", role: "agent" as co
 const FLOOR = floorInfo("commercial", [{ org: "commercial", role: "admin", who: null }], "admin", ["commercial"]);
 
 describe("canViewAs", () => {
-  it("is for Admins, and only while View as is on", () => {
-    expect(canViewAs(ME, true)).toBe(true);
-    expect(canViewAs(ME, false)).toBe(false);
-    expect(canViewAs(AGENT_ME, true)).toBe(false);
-    expect(canViewAs({ role: "tl" }, true)).toBe(false);
+  it("is for developers (rtmdevs), whatever their real role", () => {
+    expect(canViewAs(ME, new Set(["AG12345"]))).toBe(true);
+    expect(canViewAs(ME, new Set())).toBe(false);
+    expect(canViewAs(AGENT_ME, new Set(["AG23456"]))).toBe(true);
+    expect(canViewAs(AGENT_ME, new Set(["AG12345"]))).toBe(false);
   });
 });
 
 describe("initIdentity", () => {
-  it("sends the directory only to an Admin with View as on, and always the real role", () => {
+  it("sends the directory only to a developer, and always the real role", () => {
     const { engine } = setup();
     const S = engine.S;
-    const admin = initIdentity(S, ME, canViewAs(ME, true));
+    const admin = initIdentity(S, ME, canViewAs(ME, new Set(["AG12345"])));
     expect(admin.people).not.toBeNull();
     expect(admin.me).toEqual({ name: "Ada Admin", domainId: "AG12345", role: "admin" });
-    expect(initIdentity(S, ME, canViewAs(ME, false)).people).toBeNull();
-    const agent = initIdentity(S, AGENT_ME, canViewAs(AGENT_ME, true));
+    expect(initIdentity(S, ME, canViewAs(ME, new Set())).people).toBeNull();
+    const agent = initIdentity(S, AGENT_ME, canViewAs(AGENT_ME, new Set(["AG12345"])));
     expect(agent.people).toBeNull();
     expect(agent.me.role).toBe("agent");
+    const devAgent = initIdentity(S, AGENT_ME, canViewAs(AGENT_ME, new Set(["AG23456"])));
+    expect(devAgent.people).not.toBeNull();
+    expect(devAgent.me.role).toBe("agent");
   });
 
   it("an agent gets no directory from initMsg", () => {

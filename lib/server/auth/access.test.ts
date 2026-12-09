@@ -25,6 +25,15 @@ describe("access copy", () => {
     expect(accessCopy().loadedAt).not.toBeNull();
   });
 
+  it("keeps the developers group, which never makes anyone an Admin", async () => {
+    expect([...accessLists().devs]).toEqual([]);
+    await refreshAccess(fakeCgsOne({ devs: ["ag33333"] }));
+    expect([...accessCopy().devs]).toEqual(["AG33333"]);
+    const lists = accessLists();
+    expect([...lists.devs]).toEqual(["AG33333"]);
+    expect(lists.admins.has("AG33333")).toBe(false);
+  });
+
   it("fallback Admins are always present, before any load too", async () => {
     expect(accessCopy().loadedAt).toBeNull();
     expect([...accessLists().admins]).toEqual(["AG00001"]);

@@ -139,7 +139,7 @@ describe("changing access", () => {
     cgs.logFails = true;
     expect(await changeAccess("grant", "senior", "AG33333", me(), { cgs, cgsAuth: people() })).toEqual({ status: 500, error: LOG_FAILED_TEXT });
     expect(await changeAccess("revoke", "admin", "AG22222", me(), { cgs, cgsAuth: people() })).toEqual({ status: 500, error: LOG_FAILED_TEXT });
-    expect(await cgs.members()).toEqual({ admins: ["AG11111", "AG22222"], seniors: [] });
+    expect(await cgs.members()).toEqual({ admins: ["AG11111", "AG22222"], seniors: [], devs: [] });
   });
 
   it("a membership write failing after its log row is 500, logged on the server without naming anyone", async () => {
