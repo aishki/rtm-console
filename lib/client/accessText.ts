@@ -1,7 +1,9 @@
 import type { AccessRole } from "@/lib/server/auth/cgsone";
 import type { HistoryRow, Person } from "@/lib/server/auth/access";
 
-export const ROLE_LABEL: Record<AccessRole, string> = { admin: "Admin", senior: "Senior Leader" };
+export const ROLE_LABEL: Record<AccessRole, string> = { admin: "Admin", senior: "Senior Leader", mgr: "Manager", tl: "Team Lead", agent: "Agent" };
+/** The access roles, highest first (the server's ACCESS_ROLES, without importing the CGSONE client into the browser). */
+export const ACCESS_ROLE_ORDER = Object.keys(ROLE_LABEL) as AccessRole[];
 export const SETTINGS_NOTE = "Access is managed in server settings until CGS One is connected.";
 export const LOCKED_NOTE = "Adding and removing people is limited to designated access managers. You can view the lists and history.";
 export const HISTORY_UNAVAILABLE = "History is unavailable while CGS One cannot be reached.";

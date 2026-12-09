@@ -1,5 +1,5 @@
 import type { Floor } from "@/lib/engine/scope";
-import { defaultOrg, identifyAcross } from "@/lib/engine/identity";
+import { type AccessLists, defaultOrg, groupRole, identifyAcross } from "@/lib/engine/identity";
 import type { OrgId } from "@/lib/orgs";
 import type { SessionRow, Store } from "@/lib/store/store";
 import { landingFor } from "../next";
@@ -24,7 +24,7 @@ export interface LoginDeps {
   cgs: CgsAuth | null;
   /** Every connected org's floor: roles are worked out from each. */
   floors: () => { org: OrgId; floor: Floor | null }[];
-  lists: { admins: Set<string>; seniors: Set<string> };
+  lists: AccessLists;
   store: Pick<Store, "createSession">;
 }
 
@@ -78,8 +78,9 @@ export async function checkDomainId(
   if (wait) return { status: 429, error: busyText(wait) };
   limits.check.hit(key, t);
 
-  // While a floor starts and nobody ready has them, everyone not on a list gets the same answer, before CGSAuth is
-  // asked: no existence signal.
+  // Someone in no access group (not a pilot tester) gets the unknown answer before CGSAuth is asked: no existence signal.
+  if (!groupRole(domainId, deps.lists)) return { status: 404, error: UNKNOWN_TEXT };
+  // While a floor starts and nobody ready has them, every group member gets the same answer, before CGSAuth is asked.
   if (identifyAcross(deps.floors(), domainId, deps.lists) === "starting") return { status: 503, error: STARTING_TEXT };
 
   let associate, credential;

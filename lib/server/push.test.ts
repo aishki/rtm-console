@@ -18,6 +18,8 @@ import { createEngine } from "@/lib/engine/engine";
 import { teamLines } from "@/lib/feed/teamLines";
 import type { Batch } from "./runtime";
 import { forgetSubscriptions, notesFor, pushBatch, saveSubscription } from "./push";
+import { refreshAccess } from "./auth/access";
+import { fakeCgsOne } from "./auth/cgsone.fake";
 import { store } from "./store";
 
 const ORG: Team[] = [{ team: "Team Alpha", tl: "Rina Velasco", mgr: "Ava Santiago", lob: "PAP Intake" }];
@@ -25,7 +27,7 @@ const ROSTER: RosterAgent[] = [
   { uid: "u-ann", name: "Lee, Ann - AG10001", team: "Team Alpha", state: "avail" },
   { uid: "u-bo", name: "Tan, Bo - AG10002", team: "Team Alpha", state: "avail" },
 ];
-const LISTS = { admins: new Set(["AG99999"]), seniors: new Set(["AG88888"]) };
+const LISTS = { admins: new Set(["AG99999"]), seniors: new Set(["AG88888"]), mgrs: new Set<string>(), tls: new Set<string>(), agents: new Set(["AG10001", "AG10002"]) };
 
 function floor(roster: RosterAgent[] = ROSTER) {
   const engine = createEngine({}, { year: () => 2026 });
@@ -44,7 +46,11 @@ const me = (domainId: string) => ({ domainId, name: "Test", role: "agent" as con
 const sent = () => vi.mocked(webpush.sendNotification).mock.calls.map(c => ({ endpoint: (c[0] as { endpoint: string }).endpoint, note: JSON.parse(c[1] as string) as { n: number; nudge: unknown } }));
 const settle = () => new Promise(r => setTimeout(r, 0));
 
-beforeEach(() => vi.mocked(webpush.sendNotification).mockClear());
+// pushBatch reads the access groups as last read: the same people as LISTS.
+beforeEach(async () => {
+  vi.mocked(webpush.sendNotification).mockClear();
+  await refreshAccess(fakeCgsOne({ admins: ["AG99999"], seniors: ["AG88888"], agents: ["AG10001", "AG10002"] }));
+});
 afterEach(() => forgetSubscriptions(["ann", "bo", "admin", "ghost"].map(point)));
 
 describe("notesFor", () => {

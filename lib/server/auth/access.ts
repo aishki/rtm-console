@@ -1,25 +1,31 @@
-import { AccessApplyError, AccessLogError, GROUP, cgsOne, type AccessRole, type CgsOne, type GrantRow } from "./cgsone";
+import { ACCESS_ROLES, AccessApplyError, AccessLogError, FIELD, GROUP, cgsOne, type AccessRole, type CgsOne, type GrantRow } from "./cgsone";
 import type { CgsAuth } from "./cgsauth";
 import { normalizeDomainId } from "./domainId";
 import { accessLock } from "./accessLock";
 import { fallbackAdmins } from "./fallback";
 import type { Me } from "./sessions";
 
-// The Admins, Senior Leaders and developers (rtmdevs) as last read from CGSONE, kept in memory so every sign-in and request stays synchronous.
+// The five access groups (the pilot: Admins, Senior Leaders, Managers, Team Leads, agents) and the developers (rtmdevs) as
+// last read from CGSONE, kept in memory so every sign-in and request stays synchronous.
 // On globalThis: instrumentation (boot) and route bundles load separate copies of this module.
 interface AccessState {
   admins: Set<string>;
   seniors: Set<string>;
+  mgrs: Set<string>;
+  tls: Set<string>;
+  agents: Set<string>;
   devs: Set<string>;
   loadedAt: Date | null;
   timer?: ReturnType<typeof setInterval>;
-  /** True while the last successful read had both groups empty (so the warning is logged on change only). */
+  /** True while the last successful read had every access group empty (so the warning is logged on change only). */
   empty?: boolean;
   /** Bumped by every change that reached CGSONE; a read that began before a bump is stale and is discarded. */
   gen: number;
 }
 const g = globalThis as unknown as { __accessCopy?: AccessState };
-const state = (): AccessState => (g.__accessCopy ??= { admins: new Set(), seniors: new Set(), devs: new Set(), loadedAt: null, gen: 0 });
+const state = (): AccessState => (g.__accessCopy ??= {
+  admins: new Set(), seniors: new Set(), mgrs: new Set(), tls: new Set(), agents: new Set(), devs: new Set(), loadedAt: null, gen: 0,
+});
 
 export const REFRESH_MS = 60_000;
 export const FIRST_READ_MS = 5_000;
@@ -27,9 +33,11 @@ export const FIRST_READ_MS = 5_000;
 /** Whether a Domain ID is in rtmdevs, as last read: developers may use "View as" and the Access screen, whatever their role. */
 export const isDev = (domainId: string): boolean => state().devs.has(domainId);
 
-export const accessCopy = (): { admins: Set<string>; seniors: Set<string>; devs: Set<string>; loadedAt: Date | null } => {
-  const s = state();
-  return { admins: s.admins, seniors: s.seniors, devs: s.devs, loadedAt: s.loadedAt };
+export type AccessCopy = Pick<AccessState, "admins" | "seniors" | "mgrs" | "tls" | "agents" | "devs" | "loadedAt">;
+
+export const accessCopy = (): AccessCopy => {
+  const { admins, seniors, mgrs, tls, agents, devs, loadedAt } = state();
+  return { admins, seniors, mgrs, tls, agents, devs, loadedAt };
 };
 
 /** Reads the groups (from `given`, else this process's CGSONE). On success replaces the copy and returns true; on failure logs, keeps the last good copy and returns false. */
@@ -39,17 +47,16 @@ export async function refreshAccess(given?: CgsOne | null): Promise<boolean> {
     const cgs = given === undefined ? cgsOne() : given;
     if (!cgs) return false;
     const startedAt = state().gen;
-    const { admins, seniors, devs } = await cgs.members();
+    const members = await cgs.members();
     const s = state();
     // A change landed while this read was in flight: the read may predate it, so it must not overwrite the newer copy.
     if (s.gen !== startedAt) return false;
-    s.admins = new Set(admins);
-    s.seniors = new Set(seniors);
-    s.devs = new Set(devs);
+    for (const r of ACCESS_ROLES) s[FIELD[r]] = new Set(members[FIELD[r]]);
+    s.devs = new Set(members.devs);
     s.loadedAt = new Date();
-    const empty = admins.length === 0 && seniors.length === 0;
+    const empty = ACCESS_ROLES.every(r => members[FIELD[r]].length === 0);
     if (empty && !s.empty) {
-      console.warn("CGSONE access read succeeded but groups rtmadmins and rtmseniors are both empty; check the group names and collection if this is not a first deploy");
+      console.warn(`CGSONE access read succeeded but the access groups (${ACCESS_ROLES.map(r => GROUP[r]).join(", ")}) are all empty, so only the fallback Admins can sign in; check the group names and collection if this is not a first deploy`);
     }
     s.empty = empty;
     return true;
@@ -85,9 +92,9 @@ export const APPLY_UNCERTAIN_TEXT = "This change was recorded but may not have b
 export const DEVS_ONLY_TEXT = "The Access screen is for developers only.";
 export const ACCESS_LOCKED_TEXT = "Adding and removing people is limited to designated access managers.";
 const INVALID_ID_TEXT = "Enter a Domain ID: two letters and five digits.";
-const INVALID_ROLE_TEXT = "Choose Admin or Senior Leader.";
+const INVALID_ROLE_TEXT = "Choose Admin, Senior Leader, Manager, Team Lead or Agent.";
 const FALLBACK_TEXT = "This Admin is set in server settings and cannot be removed here.";
-const LABEL: Record<AccessRole, string> = { admin: "an Admin", senior: "a Senior Leader" };
+const LABEL: Record<AccessRole, string> = { admin: "an Admin", senior: "a Senior Leader", mgr: "a Manager", tl: "a Team Lead", agent: "an Agent" };
 const alreadyText = (role: AccessRole) => `This person is already ${LABEL[role]}.`;
 const notMemberText = (role: AccessRole) => `This person is not ${LABEL[role]}.`;
 
@@ -115,6 +122,9 @@ export interface HistoryRow {
 export interface AccessView {
   admins: Person[];
   seniors: Person[];
+  mgrs: Person[];
+  tls: Person[];
+  agents: Person[];
   history: HistoryRow[];
   managedIn: "cgsone" | "settings";
   /** True when CGSONE is set but its history could not be read (the lists are then the last good copy). */
@@ -154,13 +164,13 @@ async function namesFor(ids: Iterable<string>, auth: CgsAuth | null): Promise<Ma
 }
 
 /**
- * What the Access screen shows: the Admins (CGSONE's as last read, then the fallback Admins from settings) and Senior Leaders,
- * with names, and RTM's last 100 changes, newest first. When the history cannot be read the lists still come (from the
+ * What the Access screen shows: the Admins (CGSONE's as last read, then the fallback Admins from settings), Senior Leaders,
+ * Managers, Team Leads and agents, with names, and RTM's last 100 changes, newest first. When the history cannot be read the lists still come (from the
  * in-memory copy) with `history: []` and `historyUnavailable: true`.
  */
 export async function accessView(deps: AccessDeps, adjust?: Adjust): Promise<AccessView> {
   const copy = accessCopy();
-  const sets = { admin: new Set(copy.admins), senior: new Set(copy.seniors) };
+  const sets = Object.fromEntries(ACCESS_ROLES.map(r => [r, new Set(copy[FIELD[r]])])) as Record<AccessRole, Set<string>>;
   if (adjust) {
     if (adjust.op === "grant") sets[adjust.role].add(adjust.id);
     else sets[adjust.role].delete(adjust.id);
@@ -168,7 +178,7 @@ export async function accessView(deps: AccessDeps, adjust?: Adjust): Promise<Acc
   const fallback = [...fallbackAdmins()];
   // An ID in both shows once, as from settings: it cannot be removed on the screen.
   const fromCgsOne = [...sets.admin].filter(id => !fallback.includes(id));
-  const seniors = [...sets.senior];
+  const others = (["senior", "mgr", "tl", "agent"] as const).flatMap(r => [...sets[r]]);
   let rows: GrantRow[] = [];
   let historyUnavailable = false;
   if (deps.cgs) {
@@ -180,13 +190,16 @@ export async function accessView(deps: AccessDeps, adjust?: Adjust): Promise<Acc
     }
   }
   const names = await namesFor(
-    [...fromCgsOne, ...fallback, ...seniors, ...rows.flatMap(r => [r.targetDomainId, r.approvedBy])],
+    [...fromCgsOne, ...fallback, ...others, ...rows.flatMap(r => [r.targetDomainId, r.approvedBy])],
     deps.cgsAuth,
   );
   const person = (source: Person["source"]) => (domainId: string): Person => ({ domainId, name: names.get(domainId) ?? null, source });
   return {
     admins: [...fromCgsOne.map(person("cgsone")), ...fallback.map(person("settings"))],
-    seniors: seniors.map(person("cgsone")),
+    seniors: [...sets.senior].map(person("cgsone")),
+    mgrs: [...sets.mgr].map(person("cgsone")),
+    tls: [...sets.tl].map(person("cgsone")),
+    agents: [...sets.agent].map(person("cgsone")),
     history: rows.map(r => ({
       action: r.action,
       role: r.role,
@@ -249,7 +262,7 @@ async function applyChange(
     } else {
       if (role === "admin" && fallbackAdmins().has(id)) return { status: 403, error: FALLBACK_TEXT };
       const fresh = await cgs.members();
-      const group = role === "admin" ? fresh.admins : fresh.seniors;
+      const group = fresh[FIELD[role]];
       if (!group.includes(id)) return { status: 404, error: notMemberText(role) };
       if (role === "admin" && group.every(a => a === id) && fallbackAdmins().size === 0) return { status: 409, error: LAST_ADMIN_TEXT };
       if ((await cgs.revoke(role, id, me.domainId)) === "absent") return { status: 404, error: notMemberText(role) };
