@@ -19,6 +19,20 @@ import type { FiredInfo, NotificationSent, RosterNames, SavedSubscription, Sourc
 export const FOLD_MS = 2000;
 /** How long to wait before trying a failed write again. */
 const RETRY_MS = 5000;
+/** Tries before a write that retrying cannot fix is dropped (see `cannotSucceed`). */
+export const GIVE_UP_AFTER = 3;
+
+/**
+ * Whether a database error will fail the same way however often the write is tried: bad data (class 22),
+ * a broken constraint (23), a bad statement (42), a program limit (54), or a malformed message (08P01, which
+ * is what a statement over 65,535 parameters gets). A lost connection, a full disk or a database that is
+ * starting up are worth waiting for, so they are tried again for as long as it takes.
+ */
+export function cannotSucceed(err: unknown): boolean {
+  const code = typeof err === "object" && err !== null ? (err as { code?: unknown }).code : undefined;
+  if (typeof code !== "string") return false;
+  return code === "08P01" || ["22", "23", "42", "54"].includes(code.slice(0, 2));
+}
 /** Rows per INSERT: well under PostgreSQL's 65,535 parameters for the widest table here. */
 const CHUNK = 1000;
 
@@ -287,11 +301,15 @@ async function readQueueMap(db: Kysely<DB>): Promise<QueueMapRow[]> {
 
 /**
  * Keeps records in PostgreSQL. Writes wait in a queue, in the order they happened, and each is
- * written in its own transaction; a failed write is tried again, with the ones after it, in the same order.
+ * written in its own transaction; a failed write is tried again, with the ones after it, in the same order,
+ * unless retrying cannot fix it: then it is dropped after a few tries so the rest can go on.
  * `importDir` is where the files from before the database are read once, while their tables are empty.
  */
-export function postgresStore(db: Kysely<DB>, opts: { foldMs?: number; log?: (msg: string) => void; importDir?: string | null } = {}): Store {
+export function postgresStore(db: Kysely<DB>, opts: { foldMs?: number; retryMs?: number; log?: (msg: string) => void; importDir?: string | null } = {}): Store {
   const foldMs = opts.foldMs ?? FOLD_MS;
+  const retryMs = opts.retryMs ?? RETRY_MS;
+  /** How many times each write at the head of the queue has failed. */
+  const failures = new WeakMap<Pending, number>();
   const log = opts.log ?? (msg => console.error(msg));
   const queue: Pending[] = [];
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -324,7 +342,9 @@ export function postgresStore(db: Kysely<DB>, opts: { foldMs?: number; log?: (ms
         return;
       }
       case "delivered": {
-        await tx.updateTable("push_subscription").set({ last_success_at: sql`now()` }).where("endpoint_hash", "in", [...e.endpoints].map(hashOf)).execute();
+        for (const some of chunks([...e.endpoints].map(hashOf))) {
+          await tx.updateTable("push_subscription").set({ last_success_at: sql`now()` }).where("endpoint_hash", "in", some).execute();
+        }
         return;
       }
       case "unsub": { await tx.deleteFrom("push_subscription").where("endpoint_hash", "=", hashOf(e.endpoint)).execute(); return; }
@@ -376,8 +396,18 @@ export function postgresStore(db: Kysely<DB>, opts: { foldMs?: number; log?: (ms
           await writeOne(e);
           queue.shift();
         } catch (err) {
-          log(`Saving ${describe(e)} failed; trying again in ${RETRY_MS / 1000}s. ${err instanceof Error ? err.message : err}`);
-          schedule(RETRY_MS);
+          const why = err instanceof Error ? err.message : err;
+          const tries = (failures.get(e) ?? 0) + 1;
+          if (cannotSucceed(err) && tries >= GIVE_UP_AFTER) {
+            // Trying it forever would hold up every write behind it, and the database logs each failed statement in full.
+            queue.shift();
+            failures.delete(e);
+            log(`Saving ${describe(e)} failed ${tries} times in a way trying again cannot fix, so it was dropped. ${why}`);
+            continue;
+          }
+          failures.set(e, tries);
+          log(`Saving ${describe(e)} failed; trying again in ${retryMs / 1000}s. ${why}`);
+          schedule(retryMs);
           return;
         } finally {
           inFlight = null;

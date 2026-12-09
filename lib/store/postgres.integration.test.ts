@@ -21,7 +21,7 @@ import type { Recorder } from "@/lib/engine/record";
 import type { FeedHandlers } from "@/lib/feed/FeedSource";
 import { recordingEvents } from "@/lib/feed/recordingEvents";
 import type { OrgId } from "@/lib/orgs";
-import { postgresStore } from "./postgres";
+import { GIVE_UP_AFTER, postgresStore } from "./postgres";
 import type { RosterNames, SourceEvent, Store } from "./store";
 
 // Migrations and the PostgreSQL store against a real database. Skipped unless a database is
@@ -563,6 +563,37 @@ describe.skipIf(!url)("PostgreSQL: migrations and the store", () => {
       await expect(db.insertInto("monitoring_instance").values({ ...base, instance_id: 900, occurrence_count: 1 }).execute()).rejects.toThrow(/monitoring_instance_strike/);
       await expect(db.updateTable("incident_log").set({ status: "Closed", closed_at: new Date(), disposition: "Pending Investigation" }).execute()).rejects.toThrow(/incident_log_closed/);
     });
+
+    it("acknowledges more call-outs at once than PostgreSQL takes parameters in one statement", async () => {
+      const shift = await db.selectFrom("shift").select("shift_id").limit(1).executeTakeFirstOrThrow();
+      const many = 70_000; // over 65,535
+      await sql`INSERT INTO monitoring_instance (instance_id, shift_id, rule_id, rule_version, metric_value, threshold_value, condition_text, severity, occurrence_count, notification_level)
+        SELECT n, ${shift.shift_id}, 'cq', 1, '9', 4, 'x', 'warn', 0, 'lead' FROM generate_series(1000001, ${1_000_000 + many}) n`.execute(db);
+      const store = postgresStore(db, { log: () => {} });
+      store.instancesAcked(Array.from({ length: many }, (_, i) => 1_000_001 + i), { role: "tl", who: null }, "ack_all", new Date());
+      await store.flush();
+      const { open } = await db.selectFrom("monitoring_instance").select(eb => eb.fn.countAll<string>().as("open"))
+        .where("instance_id", ">=", "1000001").where("status", "=", "open").executeTakeFirstOrThrow();
+      expect(Number(open)).toBe(0);
+      const audit = await db.selectFrom("audit_event").select("after").where("action", "=", "monitoring_instance.ack_all").orderBy("audit_id", "desc").limit(1).executeTakeFirstOrThrow();
+      expect((audit.after as { count: number }).count).toBe(many);
+      await db.deleteFrom("monitoring_instance").where("instance_id", ">=", "1000001").execute();
+    }, 60_000);
+  });
+
+  it("drops a write that can never succeed after a few tries, and saves the ones behind it", async () => {
+    const logs: string[] = [];
+    const store = postgresStore(db, { foldMs: 0, retryMs: 10, log: m => logs.push(m) });
+    const rules = await store.loadRules();
+    const hold = rules.find(r => r.id === "hold")!;
+    const aband = rules.find(r => r.id === "aband")!;
+    const wanted = aband.thr + 1;
+    hold.thr = 0; store.ruleChanged(hold); // breaks a check every time
+    aband.thr = wanted; store.ruleChanged(aband);
+    await expect.poll(async () => (await postgresStore(db).loadRules()).find(r => r.id === "aband")!.thr, { timeout: 5000 }).toBe(wanted);
+    expect(logs.filter(m => m.includes("failed; trying again"))).toHaveLength(GIVE_UP_AFTER - 1);
+    expect(logs.at(-1)).toMatch(new RegExp(`rule changes failed ${GIVE_UP_AFTER} times in a way trying again cannot fix, so it was dropped`));
+    expect((await postgresStore(db).loadRules()).find(r => r.id === "hold")!.thr).toBe(120);
   });
 
   it("refuses a rule version that breaks a check, and leaves the rule as it was", async () => {

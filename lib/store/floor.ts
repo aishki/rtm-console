@@ -110,10 +110,19 @@ export async function writeFired(tx: Transaction<DB>, org: OrgId, date: string, 
 /** audit_event's actor columns for `by`. actor_id has no foreign key, so it keeps a uid that has no person row. */
 export const actor = (by: Actor | null | undefined) => ({ actor_id: by?.who ?? null, actor_role: by?.role ?? null, actor_domain_id: by?.domainId ?? null });
 
+/** Values per `IN (…)` list, or rows per INSERT: PostgreSQL takes at most 65,535 parameters in one statement. */
+export const IN_CHUNK = 1000;
+/** `xs` a batch at a time, so no one statement runs past PostgreSQL's parameter limit however many there are. */
+export const batches = <T>(xs: readonly T[]): T[][] => Array.from({ length: Math.ceil(xs.length / IN_CHUNK) }, (_, i) => xs.slice(i * IN_CHUNK, (i + 1) * IN_CHUNK));
+
 export async function writeAcked(tx: Transaction<DB>, ns: number[], by: Actor | null, via: AckVia, at: Date): Promise<void> {
-  const done = await tx.updateTable("monitoring_instance")
-    .set({ status: "acked", acknowledged_at: at, acknowledged_by: personOrNull(by?.who), ack_via: via, updated_at: sql`now()` })
-    .where("instance_id", "in", ns.map(String)).where("status", "=", "open").returning("instance_id").execute();
+  // An "acknowledge all" can cover a great many call-outs, so they are marked a batch at a time.
+  const done: { instance_id: string }[] = [];
+  for (const some of batches(ns)) {
+    done.push(...await tx.updateTable("monitoring_instance")
+      .set({ status: "acked", acknowledged_at: at, acknowledged_by: personOrNull(by?.who), ack_via: via, updated_at: sql`now()` })
+      .where("instance_id", "in", some.map(String)).where("status", "=", "open").returning("instance_id").execute());
+  }
   if (via !== "ack_all") return;
   await tx.insertInto("audit_event").values({
     at, ...actor(by), action: "monitoring_instance.ack_all", target_type: "monitoring_instance", target_id: null,
@@ -156,17 +165,27 @@ export async function writeNotifications(tx: Transaction<DB>, rows: Notification
   const ns = [...new Set(rows.flatMap(r => (r.n === null ? [] : [r.n])))];
   const who = [...new Set(rows.flatMap(r => (r.who === null ? [] : [r.who])))];
   const hashes = [...new Set(rows.map(r => hashOf(r.endpoint)))];
-  const knownN = new Set(ns.length ? (await tx.selectFrom("monitoring_instance").select("instance_id").where("instance_id", "in", ns.map(String)).execute()).map(r => Number(r.instance_id)) : []);
-  const knownWho = new Set(who.length ? (await tx.selectFrom("person").select("person_id").where("person_id", "in", who).execute()).map(r => r.person_id) : []);
-  const knownHash = new Set((await tx.selectFrom("push_subscription").select("endpoint_hash").where("endpoint_hash", "in", hashes).execute()).map(r => r.endpoint_hash));
-  await tx.insertInto("notification_log").values(rows.map(r => {
-    const h = hashOf(r.endpoint);
-    return {
-      notification_ts: r.at, instance_id: r.n !== null && knownN.has(r.n) ? r.n : null,
-      recipient_id: r.who !== null && knownWho.has(r.who) ? r.who : null, recipient_role: r.role,
-      channel: "push", notification_level: r.level, endpoint_hash: knownHash.has(h) ? h : null, delivery_status: r.status,
-    };
-  })).execute();
+  // Deliveries pile up into one write while the database is away, so each step goes a batch at a time.
+  const knownN = new Set<number>(), knownWho = new Set<string>(), knownHash = new Set<string>();
+  for (const some of batches(ns)) {
+    for (const r of await tx.selectFrom("monitoring_instance").select("instance_id").where("instance_id", "in", some.map(String)).execute()) knownN.add(Number(r.instance_id));
+  }
+  for (const some of batches(who)) {
+    for (const r of await tx.selectFrom("person").select("person_id").where("person_id", "in", some).execute()) knownWho.add(r.person_id);
+  }
+  for (const some of batches(hashes)) {
+    for (const r of await tx.selectFrom("push_subscription").select("endpoint_hash").where("endpoint_hash", "in", some).execute()) knownHash.add(r.endpoint_hash);
+  }
+  for (const some of batches(rows)) {
+    await tx.insertInto("notification_log").values(some.map(r => {
+      const h = hashOf(r.endpoint);
+      return {
+        notification_ts: r.at, instance_id: r.n !== null && knownN.has(r.n) ? r.n : null,
+        recipient_id: r.who !== null && knownWho.has(r.who) ? r.who : null, recipient_role: r.role,
+        channel: "push", notification_level: r.level, endpoint_hash: knownHash.has(h) ? h : null, delivery_status: r.status,
+      };
+    })).execute();
+  }
 }
 
 /**
