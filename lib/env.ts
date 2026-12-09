@@ -60,7 +60,6 @@ const fields = {
   DB_MIGRATE_PASSWORD: text().optional(),
 
   NEXT_PUBLIC_FEED: text().optional(),
-  NEXT_PUBLIC_VIEW_AS: flag().optional(),
   NEXT_PUBLIC_DEV_TOOLS: flag().optional(),
   /** Where the sign-in page sends people who need help: an https:// page or a mailto: link. */
   NEXT_PUBLIC_SUPPORT_URL: supportUrl().optional(),
@@ -234,7 +233,7 @@ export function migrationLogin<T extends DbEnv>(e: T): T {
   return e.DB_MIGRATE_USER && e.DB_MIGRATE_PASSWORD ? { ...e, DB_USER: e.DB_MIGRATE_USER, DB_PASSWORD: e.DB_MIGRATE_PASSWORD } : e;
 }
 
-const publicSchema = z.object({ NEXT_PUBLIC_FEED: fields.NEXT_PUBLIC_FEED, NEXT_PUBLIC_VIEW_AS: fields.NEXT_PUBLIC_VIEW_AS, NEXT_PUBLIC_DEV_TOOLS: fields.NEXT_PUBLIC_DEV_TOOLS, NEXT_PUBLIC_SUPPORT_URL: fields.NEXT_PUBLIC_SUPPORT_URL });
+const publicSchema = z.object({ NEXT_PUBLIC_FEED: fields.NEXT_PUBLIC_FEED, NEXT_PUBLIC_DEV_TOOLS: fields.NEXT_PUBLIC_DEV_TOOLS, NEXT_PUBLIC_SUPPORT_URL: fields.NEXT_PUBLIC_SUPPORT_URL });
 /** The settings built into the browser bundle, checked by next.config.ts at build time. */
 export const parsePublicEnv = (raw: Raw) => parseWith(publicSchema, raw, "build settings");
 

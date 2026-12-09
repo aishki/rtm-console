@@ -5,11 +5,12 @@ import { accessLock } from "./accessLock";
 import { fallbackAdmins } from "./fallback";
 import type { Me } from "./sessions";
 
-// The Admins and Senior Leaders as last read from CGSONE, kept in memory so every sign-in and request stays synchronous.
+// The Admins, Senior Leaders and developers (rtmdevs) as last read from CGSONE, kept in memory so every sign-in and request stays synchronous.
 // On globalThis: instrumentation (boot) and route bundles load separate copies of this module.
 interface AccessState {
   admins: Set<string>;
   seniors: Set<string>;
+  devs: Set<string>;
   loadedAt: Date | null;
   timer?: ReturnType<typeof setInterval>;
   /** True while the last successful read had both groups empty (so the warning is logged on change only). */
@@ -18,29 +19,33 @@ interface AccessState {
   gen: number;
 }
 const g = globalThis as unknown as { __accessCopy?: AccessState };
-const state = (): AccessState => (g.__accessCopy ??= { admins: new Set(), seniors: new Set(), loadedAt: null, gen: 0 });
+const state = (): AccessState => (g.__accessCopy ??= { admins: new Set(), seniors: new Set(), devs: new Set(), loadedAt: null, gen: 0 });
 
 export const REFRESH_MS = 60_000;
 export const FIRST_READ_MS = 5_000;
 
-export const accessCopy = (): { admins: Set<string>; seniors: Set<string>; loadedAt: Date | null } => {
+/** Whether a Domain ID is in rtmdevs, as last read: developers may use "View as" and the Access screen, whatever their role. */
+export const isDev = (domainId: string): boolean => state().devs.has(domainId);
+
+export const accessCopy = (): { admins: Set<string>; seniors: Set<string>; devs: Set<string>; loadedAt: Date | null } => {
   const s = state();
-  return { admins: s.admins, seniors: s.seniors, loadedAt: s.loadedAt };
+  return { admins: s.admins, seniors: s.seniors, devs: s.devs, loadedAt: s.loadedAt };
 };
 
-/** Reads both groups (from `given`, else this process's CGSONE). On success replaces the copy and returns true; on failure logs, keeps the last good copy and returns false. */
+/** Reads the groups (from `given`, else this process's CGSONE). On success replaces the copy and returns true; on failure logs, keeps the last good copy and returns false. */
 export async function refreshAccess(given?: CgsOne | null): Promise<boolean> {
   try {
     // Inside the try: opening the client can throw too, and that must keep the last good copy as well.
     const cgs = given === undefined ? cgsOne() : given;
     if (!cgs) return false;
     const startedAt = state().gen;
-    const { admins, seniors } = await cgs.members();
+    const { admins, seniors, devs } = await cgs.members();
     const s = state();
     // A change landed while this read was in flight: the read may predate it, so it must not overwrite the newer copy.
     if (s.gen !== startedAt) return false;
     s.admins = new Set(admins);
     s.seniors = new Set(seniors);
+    s.devs = new Set(devs);
     s.loadedAt = new Date();
     const empty = admins.length === 0 && seniors.length === 0;
     if (empty && !s.empty) {
@@ -77,7 +82,7 @@ export const NOT_ASSOCIATE_TEXT = "Associate not found";
 export const LAST_ADMIN_TEXT = "There must always be at least one Admin.";
 /** The membership write failed after the change was logged: it may or may not have taken effect. */
 export const APPLY_UNCERTAIN_TEXT = "This change was recorded but may not have been applied. Reload the page to check.";
-export const ROLE_DENIED_TEXT = "Your role does not allow this action.";
+export const DEVS_ONLY_TEXT = "The Access screen is for developers only.";
 export const ACCESS_LOCKED_TEXT = "Adding and removing people is limited to designated access managers.";
 const INVALID_ID_TEXT = "Enter a Domain ID: two letters and five digits.";
 const INVALID_ROLE_TEXT = "Choose Admin or Senior Leader.";
@@ -207,7 +212,7 @@ function oneAtATime<T>(task: () => Promise<T>): Promise<T> {
 }
 
 /**
- * Adds a Domain ID to, or removes it from, an access group on behalf of `me` (an Admin: the caller has checked their real role).
+ * Adds a Domain ID to, or removes it from, an access group on behalf of `me` (a developer: the caller has checked rtmdevs).
  * A grant needs an active CGSAuth associate; a remove is checked against a fresh read of CGSONE, never the cached copy.
  * Every change is logged in cgsone first; when that fails nothing changes. Changes run one at a time.
  */
@@ -235,8 +240,7 @@ async function applyChange(
   deps: AccessDeps & { cgs: CgsOne },
 ): Promise<{ status: 200; lists: AccessView } | Refusal> {
   const { cgs } = deps;
-  // The actor may have been removed by a change queued ahead of this one (judged on the copy, once there is one).
-  if (state().loadedAt && !state().admins.has(me.domainId) && !fallbackAdmins().has(me.domainId)) return { status: 403, error: ROLE_DENIED_TEXT };
+  // No re-check of the actor here: the right to change access comes from rtmdevs, which no change made here can touch.
   try {
     if (op === "grant") {
       if (!deps.cgsAuth) return { status: 503, error: CHANGE_UNREACHABLE_TEXT };
@@ -273,27 +277,30 @@ async function applyChange(
   return { status: 200, lists: await accessView(deps, refreshed ? undefined : { op, role, id }) };
 }
 
-/** Whether `me` may add and remove people: every Admin, or while access is locked only the named managers (accessLock). */
+/** Whether `me` (a developer) may add and remove people: every developer, or while access is locked only the named managers (accessLock). */
 export function mayChangeAccess(me: Me): boolean {
   const lock = accessLock();
   return !lock.locked || lock.managers.has(me.domainId);
 }
 
-/** What the Access screen is sent: the lists, and whether this Admin may add and remove people. */
+/** What the Access screen is sent: the lists, and whether this developer may add and remove people. */
 export type AccessPage = AccessView & { canChange: boolean };
 
-/** /api/access for a signed-in person: Admins only, on their real role (never the one they view as). */
+/**
+ * /api/access for a signed-in person: developers (rtmdevs) only, whatever their role or the role they view as. Until the groups
+ * have been read nobody is known to be one, so the first request reads them (503 when CGSONE cannot be reached).
+ */
 export async function accessRequest(
   method: "GET" | "POST" | "DELETE",
   me: Me,
   body: Record<string, unknown>,
   deps: AccessDeps,
 ): Promise<{ status: number; body: AccessPage | { error: string } }> {
-  if (me.role !== "admin") return { status: 403, body: { error: ROLE_DENIED_TEXT } };
+  // Nothing read yet (a failed first read at boot, say): try now rather than refuse everyone, or show empty lists.
+  // During an outage the screen keeps working from the last good copy; with no copy at all there is nothing true to show.
+  if (deps.cgs && !accessCopy().loadedAt && !(await refreshAccess(deps.cgs))) return { status: 503, body: { error: VIEW_UNREACHABLE_TEXT } };
+  if (!isDev(me.domainId)) return { status: 403, body: { error: DEVS_ONLY_TEXT } };
   if (method === "GET") {
-    // Nothing read yet (a failed first read at boot, say): try now rather than show empty lists.
-    // During an outage the screen keeps working from the last good copy; with no copy at all there is nothing true to show.
-    if (deps.cgs && !accessCopy().loadedAt && !(await refreshAccess(deps.cgs))) return { status: 503, body: { error: VIEW_UNREACHABLE_TEXT } };
     return { status: 200, body: { ...(await accessView(deps)), canChange: mayChangeAccess(me) } };
   }
   const r = await changeAccess(method === "POST" ? "grant" : "revoke", body.role as AccessRole, body.domainId, me, deps);

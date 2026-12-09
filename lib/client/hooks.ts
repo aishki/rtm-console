@@ -5,10 +5,14 @@ import type { Perms } from "@/lib/types";
 import { PERMS } from "@/lib/engine/scope";
 import { useConsole } from "./store";
 
-/** PERMS for the current viewer. The server enforces the same table on every API route. */
+/**
+ * PERMS for the current viewer, plus the Access tab for a developer (rtmdevs, whatever role they view as). The server
+ * enforces the same table on every API route, and rtmdevs on /api/access.
+ */
 export function usePerms(): Perms | null {
   const role = useConsole(s => s.view?.role);
-  return role ? PERMS[role] : null;
+  const dev = useConsole(s => s.me?.dev ?? false);
+  return useMemo(() => (!role ? null : dev ? { ...PERMS[role], tabs: [...PERMS[role].tabs, "access"] } : PERMS[role]), [role, dev]);
 }
 
 export function useOpenCounts(): { openInstances: number; openInvestigations: number } {

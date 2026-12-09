@@ -51,7 +51,7 @@ export const api = {
     const path = withFilter("/api/ledger", filter);
     return call<LedgerPage>(`${path}${path.includes("?") ? "&" : "?"}page=${page}&size=${size}`);
   },
-  /** Admins only: who holds Admin and Senior Leader access, and the history of changes. */
+  /** Developers (rtmdevs) only: who holds Admin and Senior Leader access, and the history of changes. */
   access: () => call<AccessPage>("/api/access"),
   grantAccess: (domainId: string, role: AccessRole) => call<AccessPage>("/api/access", accessBody("POST", domainId, role)),
   revokeAccess: (domainId: string, role: AccessRole) => call<AccessPage>("/api/access", accessBody("DELETE", domainId, role)),

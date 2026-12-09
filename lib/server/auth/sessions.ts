@@ -58,9 +58,8 @@ export interface ResolveDeps {
   floors: { org: OrgId; floor: Floor | null }[];
   /** Whether this session's own simulator or demo floor is running. */
   privateExists: (kind: "sim" | "demo") => boolean;
-  lists: { admins: Set<string>; seniors: Set<string> };
-  /** "View as" is switched on for this server. */
-  viewAs: boolean;
+  /** `devs` (rtmdevs) may use "View as", whatever their role. */
+  lists: { admins: Set<string>; seniors: Set<string>; devs: Set<string> };
   /** The view chosen through "View as", if any. */
   viewCookie: View | null;
   /** Told the push endpoints that went with a session that has just ended. */
@@ -73,7 +72,7 @@ export interface Resolved { me: Me; view: View; floor: FloorChoice; orgs: OrgRol
 /**
  * Who a stored session belongs to and what they view, or null when the session has ended (it is then deleted).
  * The orgs and roles are worked out afresh from every org's floor; the role is the one on the floor being viewed.
- * Only an Admin may view as someone else.
+ * Only a developer (rtmdevs) may view as someone else.
  */
 export async function resolveSession(row: SessionRow, deps: ResolveDeps, now: Date): Promise<Resolved | Denied | null> {
   if ((await recheck(deps.cgs, row, now)) === "end") {
@@ -98,6 +97,6 @@ export async function resolveSession(row: SessionRow, deps: ResolveDeps, now: Da
   const me: Me = on
     ? { domainId: row.domainId, name: row.name, role: on.role, who: on.who, org: on.org }
     : { domainId: row.domainId, name: row.name, role: real.role, who: null, org: null };
-  const view = me.role === "admin" && deps.viewAs && deps.viewCookie ? deps.viewCookie : { role: me.role, who: me.who };
+  const view = deps.lists.devs.has(row.domainId) && deps.viewCookie ? deps.viewCookie : { role: me.role, who: me.who };
   return { me, view, floor, orgs };
 }

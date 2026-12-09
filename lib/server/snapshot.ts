@@ -198,9 +198,9 @@ export function tickMsg(rt: Runtime, view: View, since: Since | null, batch: Bat
 /** True for a simulation that carries real team and agent names. */
 export const usesRealNames = (rt: Runtime): boolean => rt.feed instanceof SimFeed && rt.feed.seed.real;
 
-/** Who is signed in (their real role) and the "View as" directory, which only an Admin with View as on is sent. */
+/** Who is signed in (their real role, and whether a developer) and the "View as" directory, which only a developer is sent. */
 export function initIdentity(S: Parameters<typeof peopleDirectory>[0], me: Me, viewAs: boolean): Pick<InitMsg, "me" | "people"> {
-  return { me: { name: me.name, domainId: me.domainId, role: me.role }, people: viewAs ? peopleDirectory(S) : null };
+  return { me: { name: me.name, domainId: me.domainId, role: me.role, dev: viewAs }, people: viewAs ? peopleDirectory(S) : null };
 }
 
 /** The floor part of a snapshot. */

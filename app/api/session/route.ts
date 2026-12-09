@@ -9,12 +9,12 @@ export async function GET() {
   return Response.json({ view: ctx.view, viewAs: canViewAs(ctx.me) });
 }
 
-/** Dev/admin "View as": switch the role and person this session is scoped to. */
+/** "View as" (developers only): switch the role and person this session is scoped to. */
 export async function POST(req: Request) {
   const ctx = await authorize();
   if (ctx instanceof Response) return ctx;
-  // The real role decides, so an Admin viewing as a Team Lead can still switch back.
-  if (!canViewAs(ctx.me)) return deny(403, "Only an Admin can use View as.");
+  // Group membership decides, not the role viewed as, so a developer viewing as a Team Lead can still switch back.
+  if (!canViewAs(ctx.me)) return deny(403, "Only a developer can use View as.");
   const body = await readJson(req);
   if (!isRole(body.role)) return deny(400, "Unknown role.");
   // On the demo floor a bare role switch follows the cue agent: their own view, their lead, their manager.

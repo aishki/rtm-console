@@ -14,6 +14,7 @@ import { orgOf } from "@/lib/orgs";
 import type { FloorChoice } from "@/lib/types";
 import { PurpleButton } from "@/components/ui/buttons";
 import { FloorSwitcher } from "./FloorSwitcher";
+import { ViewAs } from "./ViewAs";
 
 /**
  * True once the feed has been silent for longer than the "Gencloud not responding" rule's
@@ -80,11 +81,13 @@ function SignedIn() {
 }
 
 /**
- * Under the navbar: who you are viewing as and what that role covers, the desktop-alert opt-in, the floor switcher,
- * feed status, shift clock, and the signed-in person with Sign out. The developer controls (View as, data source, notification switches) live in the dev bar above.
+ * Under the navbar: who you are viewing as (for developers, the View as selectors) and what that role covers, the desktop-alert
+ * opt-in, the floor switcher, feed status, shift clock, and the signed-in person with Sign out. The other developer controls
+ * (data source, notification switches) live in the dev bar above.
  */
 export function ContextBar() {
   const view = useConsole(s => s.view);
+  const canViewAs = useConsole(s => s.people !== null);
   const who = useConsole(s => s.viewerName);
   const ready = useConsole(s => s.status === "ready");
   const t = useConsole(s => s.t);
@@ -109,7 +112,7 @@ export function ContextBar() {
 
   return (
     <div className="flex min-h-[52px] flex-wrap items-center gap-x-4 gap-y-2 bg-white px-4 py-2.5 shadow-[inset_0_-1px_0_var(--border-hairline)] sm:px-8">
-      {view && (
+      {canViewAs ? <ViewAs /> : view && (
         <span className="inline-flex h-6 shrink-0 items-center rounded-pill bg-tint px-2.5 text-xs font-semibold text-purple-900">{ROLE_LABEL[view.role]}</span>
       )}
       <span className="text-pretty text-[13px] text-muted">{view && perms ? perms.desc(who) : ""}</span>

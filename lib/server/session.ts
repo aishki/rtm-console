@@ -1,7 +1,6 @@
 import { cookies } from "next/headers";
 import type { Role, View } from "@/lib/types";
 import { ROLE_LABEL } from "@/lib/engine/rules";
-import { env } from "@/lib/env";
 import { cgsAuth } from "./auth/cgsauth";
 import { accessLists } from "./auth/lists";
 import { type Denied, type Me, type Resolved, SESSION_COOKIE, hashSession, looksLikeSession, resolveSession } from "./auth/sessions";
@@ -11,11 +10,11 @@ import { store } from "./store";
 
 export type { Denied, Me };
 
-/** The "View as" selector, for signed-in Admins only. */
-export const VIEW_AS = env().NEXT_PUBLIC_VIEW_AS === "1";
-
-/** Only a signed-in Admin (their real role, not the one they are viewing as) may use "View as", and only while it is switched on. */
-export const canViewAs = (me: Pick<Me, "role">, viewAs: boolean = VIEW_AS): boolean => viewAs && me.role === "admin";
+/**
+ * Only a developer (a member of cgsone's rtmdevs group, as last read) may use "View as", whatever their real role. Permissions
+ * follow the role viewed as, so a developer viewing as an Admin acts as one (the Access screen is for developers too, whatever role they view as).
+ */
+export const canViewAs = (me: Pick<Me, "domainId">, devs: Set<string> = accessLists().devs): boolean => devs.has(me.domainId);
 
 export const VIEW_COOKIE = "rtm_view";
 const COOKIE = { path: "/", sameSite: "lax", httpOnly: true } as const;
@@ -62,7 +61,6 @@ export async function readSession(): Promise<Session | Denied | null> {
     floors: orgFloors(),
     privateExists: kind => hasPrivateFloor(sid, kind),
     lists: accessLists(),
-    viewAs: VIEW_AS,
     viewCookie: parseView(jar.get(VIEW_COOKIE)?.value),
     onEnded: forgetSubscriptions,
   }, now);

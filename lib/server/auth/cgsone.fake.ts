@@ -11,12 +11,16 @@ export interface FakeOneSeed {
   /** Stored as given, so tests can seed other apps' spellings (lower case, spaces, junk). */
   admins?: unknown[];
   seniors?: unknown[];
+  /** The rtmdevs group, stored as given. */
+  devs?: unknown[];
   /** Stored as given (group names, other apps' rows); `app` defaults to RTM's. */
   log?: (Omit<FakeLogRow, "app"> & { app?: string })[];
 }
 
 export type FakeCgsOne = CgsOne & {
   stored: Record<AccessRole, unknown[]>;
+  /** The rtmdevs group as stored. */
+  devs: unknown[];
   log: FakeLogRow[];
   /** Make the log write fail, as when rolegrantlogs is unwritable. */
   logFails: boolean;
@@ -47,13 +51,14 @@ export function fakeCgsOne(seed: FakeOneSeed = {}): FakeCgsOne {
 
   const fake: FakeCgsOne = {
     stored,
+    devs: [...(seed.devs ?? [])],
     log,
     logFails: false,
     writeFails: false,
     down: false,
     async members() {
       check();
-      return { admins: normaliseMembers(stored.admin), seniors: normaliseMembers(stored.senior) };
+      return { admins: normaliseMembers(stored.admin), seniors: normaliseMembers(stored.senior), devs: normaliseMembers(fake.devs) };
     },
     async grant(role, raw, by) {
       check();

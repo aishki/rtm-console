@@ -4,24 +4,18 @@
 // ConsoleShell renders it only when DEV_TOOLS is true, so it shows in `next dev` and in builds made with NEXT_PUBLIC_DEV_TOOLS=1.
 
 import { useEffect, useRef, useState } from "react";
-import { ROLES } from "@/lib/engine/rules";
 import { alertState, enableAlerts, pauseAlerts, syncAlerts, useAlertState } from "@/lib/client/alerts";
 import { api, attempt } from "@/lib/client/api";
 import { type DevSwitch, loadDevSettings, useDevSettings } from "@/lib/client/devSettings";
 import { useConsole } from "@/lib/client/store";
 import { chosenMessage } from "@/lib/client/floorMenu";
 import { ORGS, type OrgId } from "@/lib/orgs";
-import type { AgentState, Role } from "@/lib/types";
-import { Select, type SelectOption } from "@/components/ui/Select";
-import { PersonSearch } from "./PersonSearch";
-
-const ROLE_OPTIONS: SelectOption<Role>[] = ROLES.map(([value, label]) => ({ value, label }));
 /** A data source choice: a Genesys org's live feed, the simulator or the demo floor. */
 type Choice = OrgId | "sim" | "demo";
 const SOURCES: { id: Choice; label: string; hint: string; dot: string }[] = [
   ...ORGS.map(o => ({ id: o.id, label: o.name.replace(/^Anthem /, ""), hint: `${o.name} · Genesys ${o.region}`, dot: "var(--turquoise)" })),
   { id: "sim", label: "Simulation", hint: "Invented activity", dot: "var(--light-purple)" },
-  { id: "demo", label: "Demo", hint: "For presenting: the real queues and teams, invented people. Keys 1, 2, 3 walk the cue agent up the ladder; 0 picks another.", dot: "var(--light-purple)" },
+  { id: "demo", label: "Demo", hint: "For presenting: the real queues and teams, invented people. Keys 2, 3 walk the cue agent up the ladder (1 too, unless you are a developer: then 1 shows a sample pop-up for the view); 0 picks another.", dot: "var(--light-purple)" },
 ];
 const SWITCHES: { key: DevSwitch; label: string; hint: string }[] = [
   { key: "toasts", label: "Toasts", hint: "Toasts raised by the floor. Toasts from your own clicks still show." },
@@ -32,48 +26,6 @@ const SWITCHES: { key: DevSwitch; label: string; hint: string }[] = [
 const label = "font-medium text-[#B9AED6]";
 // Inline switches and dividers need the full row; below 1536px the switches move into a menu (see NotificationMenu).
 const divider = <span aria-hidden="true" className="hidden h-5 w-px bg-white/15 2xl:block" />;
-
-/** A role and person to view the console as. Moved here from the context bar. */
-function ViewAs() {
-  const view = useConsole(s => s.view);
-  const people = useConsole(s => s.people);
-  // Agent states for the person box: everyone's while its list is open, and the chosen agent's own from the live stream.
-  const asAgent = view?.role === "agent";
-  const [picking, setPicking] = useState(false);
-  const [floorStates, setFloorStates] = useState<Record<string, AgentState> | null>(null);
-  const ownState = useConsole(s => (s.view?.role === "agent" ? s.agents.find(a => a.uid === s.view?.who)?.state : undefined));
-  useEffect(() => {
-    if (!asAgent || !picking) return;
-    let live = true;
-    const load = () => void api.peopleStates().then(r => { if (live) setFloorStates(r.states); }).catch(() => {});
-    load();
-    const timer = setInterval(load, 5000);
-    return () => { live = false; clearInterval(timer); };
-  }, [asAgent, picking]);
-  if (!people || !view) return null;
-  const states = !asAgent ? null : view.who && ownState ? { ...floorStates, [view.who]: ownState } : floorStates;
-  const groups = view.role === "agent" ? people.agentsByTeam.map(g => ({ label: g.team, items: g.agents }))
-    : view.role === "tl" ? [{ label: "Team Leads", items: people.tls }]
-    : view.role === "mgr" ? [{ label: "Managers", items: people.mgrs }]
-    : [];
-  return (
-    <div className="flex flex-wrap items-center gap-2">
-      <span className={label}>View as</span>
-      <Select
-        value={view.role} onChange={role => void attempt(api.setView(role, null))} options={ROLE_OPTIONS} aria-label="View as role" detached
-        className="h-7 rounded-8 border border-white/20 bg-white/10 px-3 text-xs font-semibold text-white hover:bg-white/15"
-      />
-      {groups.length > 0 && (
-        <div className="w-[300px] max-w-full">
-          <PersonSearch
-            tone="dark" value={view.who ?? ""} aria-label="Person" groups={groups} states={states} onOpenChange={setPicking}
-            onChange={who => void attempt(api.setView(view.role, who))}
-          />
-        </div>
-      )}
-    </div>
-  );
-}
 
 /** The floor this session views (as the header's switcher): one of the person's orgs, or (Admins only) their own simulator or demo floor. Only this session changes. */
 function DataSource() {
@@ -219,8 +171,8 @@ function NotificationMenu() {
 }
 
 /**
- * The dark strip above the navbar with the developer controls: View as, the data source and the
- * notification switches. The striped bottom edge marks it as not part of the product.
+ * The dark strip above the navbar with the developer controls: the data source and the notification switches
+ * (View as is in the context bar, for developers). The striped bottom edge marks it as not part of the product.
  */
 export function DevBar() {
   useEffect(loadDevSettings, []);
@@ -230,8 +182,6 @@ export function DevBar() {
       <span title="Development only · removed in production" className="inline-flex h-6 items-center gap-2 rounded-pill bg-warning/15 pl-2 pr-2.5 text-[11px] font-bold tracking-[0.08em] text-warning shadow-[inset_0_0_0_1px_rgba(242,188,53,0.45)]">
         <span className="h-[7px] w-[7px] rounded-full bg-warning motion-safe:animate-pulse" />DEV BUILD
       </span>
-      {divider}
-      <ViewAs />
       {divider}
       <DataSource />
       {divider}

@@ -37,11 +37,12 @@ interface ConsoleState extends ConsoleData {
   cueAgent: string | null;
   canCue: boolean;
   /** The signed-in person (real role), for the header. */
-  me: { name: string; domainId: string; role: Role } | null;
+  me: { name: string; domainId: string; role: Role; dev: boolean } | null;
   toasts: ToastItem[];
-  nudge: NudgeEvent | null;
+  /** `sample`: a developer's key-1 sample (sampleAlerts.ts), not a real call-out. */
+  nudge: (NudgeEvent & { sample?: true }) | null;
   toast(kind: ToastKind, title: string, body: string): void;
-  setNudge(n: NudgeEvent | null): void;
+  setNudge(n: (NudgeEvent & { sample?: true }) | null): void;
 }
 
 const TOAST_MS = 8000;

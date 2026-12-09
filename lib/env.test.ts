@@ -247,7 +247,7 @@ describe("parseDbEnv", () => {
 
 describe("parsePublicEnv", () => {
   it("checks the flags built into the browser bundle", () => {
-    expect(paths({ NEXT_PUBLIC_VIEW_AS: "1", NEXT_PUBLIC_DEV_TOOLS: "0" }, parsePublicEnv)).toEqual([]);
-    expect(paths({ NEXT_PUBLIC_VIEW_AS: "yes" }, parsePublicEnv)).toEqual(["NEXT_PUBLIC_VIEW_AS"]);
+    expect(paths({ NEXT_PUBLIC_DEV_TOOLS: "0" }, parsePublicEnv)).toEqual([]);
+    expect(paths({ NEXT_PUBLIC_DEV_TOOLS: "yes" }, parsePublicEnv)).toEqual(["NEXT_PUBLIC_DEV_TOOLS"]);
   });
 });
