@@ -10,25 +10,40 @@ export type Identity = View;
 export const floorReady = (f: Floor | null): f is Floor => !!f && (f.agents.length > 0 || Object.keys(f.people).length > 0);
 
 /**
- * The role a Domain ID signs in as. Admins, then Senior Managers, then Managers, Team Leads and agents found on the
- * floor by the Domain ID at the end of their name. null = no access; "starting" = floor not loaded yet and not on a list.
- * `domainId` is already normalised.
+ * The pilot's access groups (cgsone `customgroups`): only their members may sign in, and the group sets the role.
+ * Admins and Senior Leaders hold their role on every org; Managers, Team Leads and agents must also be found on a floor
+ * (by the Domain ID at the end of their Genesys name), which gives them the uid their span is worked out from.
  */
-export function identify(
-  f: Floor | null,
-  domainId: string,
-  lists: { admins: Set<string>; seniors: Set<string> },
-): Identity | "starting" | null {
-  if (lists.admins.has(domainId)) return { role: "admin", who: null };
-  if (lists.seniors.has(domainId)) return { role: "senior", who: null };
+export interface AccessLists { admins: Set<string>; seniors: Set<string>; mgrs: Set<string>; tls: Set<string>; agents: Set<string> }
+
+/** The role the groups give a Domain ID: the highest group they are in, or null when in none (no access). */
+export function groupRole(domainId: string, lists: AccessLists): Role | null {
+  return lists.admins.has(domainId) ? "admin"
+    : lists.seniors.has(domainId) ? "senior"
+    : lists.mgrs.has(domainId) ? "mgr"
+    : lists.tls.has(domainId) ? "tl"
+    : lists.agents.has(domainId) ? "agent"
+    : null;
+}
+
+/**
+ * Who a Domain ID is on one floor. The role is their group's (whatever Genesys says); for a Manager, Team Lead or agent
+ * `who` is their uid on the floor, looked for first among people of that role, then anywhere on it. null = no access
+ * (in no group, or not on this floor); "starting" = in a group, but the floor is not loaded yet. `domainId` is normalised.
+ */
+export function identify(f: Floor | null, domainId: string, lists: AccessLists): Identity | "starting" | null {
+  const role = groupRole(domainId, lists);
+  if (!role) return null;
+  if (role === "admin" || role === "senior") return { role, who: null };
   if (!floorReady(f)) return "starting";
-  const pools: [Role, { key: string; name: string }[]][] = [
-    ["mgr", peopleFor(f, "mgr")],
-    ["tl", peopleFor(f, "tl")],
-    ["agent", f.agents.map(a => ({ key: a.uid, name: a.name }))],
-  ];
-  for (const [role, pool] of pools) {
-    const hits = pool.filter(p => domainIdOf(p.name) === domainId).sort((a, b) => a.name.localeCompare(b.name));
+  const pools: Record<"mgr" | "tl" | "agent", { key: string; name: string }[]> = {
+    mgr: peopleFor(f, "mgr"),
+    tl: peopleFor(f, "tl"),
+    agent: f.agents.map(a => ({ key: a.uid, name: a.name })),
+  };
+  const order = [role, ...(["mgr", "tl", "agent"] as const).filter(r => r !== role)];
+  for (const r of order) {
+    const hits = pools[r].filter(p => domainIdOf(p.name) === domainId).sort((a, b) => a.name.localeCompare(b.name));
     if (hits.length) return { role, who: hits[0].key };
   }
   return null;
@@ -42,16 +57,18 @@ export interface OrgRole {
 }
 
 /**
- * Every org a Domain ID is on. Listed admins and senior leaders are on every org in ORGS, connected or not.
- * Otherwise the ready floors it is found on, in the order given. `floors` lists only connected orgs.
- * null = on none of them; "starting" = on none yet, and a floor is missing or not ready.
+ * Every org a Domain ID is on, with their group's role. Admins and Senior Leaders are on every org in ORGS, connected or
+ * not. Managers, Team Leads and agents: the ready floors they are found on, in the order given. `floors` lists only
+ * connected orgs. null = in no group, or on none of the floors; "starting" = on none yet, and a floor is missing or not ready.
  */
 export function identifyAcross(
   floors: { org: OrgId; floor: Floor | null }[],
   domainId: string,
-  lists: { admins: Set<string>; seniors: Set<string> },
+  lists: AccessLists,
 ): OrgRole[] | "starting" | null {
-  const listed = lists.admins.has(domainId) ? "admin" : lists.seniors.has(domainId) ? "senior" : null;
+  const role = groupRole(domainId, lists);
+  if (!role) return null;
+  const listed = role === "admin" || role === "senior" ? role : null;
   if (listed) return ORGS.map(o => ({ org: o.id, role: listed, who: null }));
   const found: OrgRole[] = [];
   for (const { org, floor } of floors) {

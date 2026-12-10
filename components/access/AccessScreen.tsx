@@ -4,19 +4,24 @@ import { useCallback, useEffect, useState, type FormEvent } from "react";
 import type { AccessPage, Person } from "@/lib/server/auth/access";
 import type { AccessRole } from "@/lib/server/auth/cgsone";
 import { api } from "@/lib/client/api";
-import { HISTORY_UNAVAILABLE, LOCKED_NOTE, ROLE_LABEL, SETTINGS_NOTE, canRemove, historyLine, nameOrId, whenText } from "@/lib/client/accessText";
+import { ACCESS_ROLE_ORDER, HISTORY_UNAVAILABLE, LOCKED_NOTE, ROLE_LABEL, SETTINGS_NOTE, canRemove, historyLine, nameOrId, whenText } from "@/lib/client/accessText";
 import { PurpleButton } from "@/components/ui/buttons";
 import { PageTitle } from "@/components/ui/primitives";
 import { Select, type SelectOption } from "@/components/ui/Select";
 
-const ROLE_OPTIONS: SelectOption<AccessRole>[] = [
-  { value: "admin", label: ROLE_LABEL.admin },
-  { value: "senior", label: ROLE_LABEL.senior },
+const ROLE_OPTIONS: SelectOption<AccessRole>[] = ACCESS_ROLE_ORDER.map(value => ({ value, label: ROLE_LABEL[value] }));
+/** The lists, highest role first: only their members may sign in (the pilot), and the list sets the role. */
+const LISTS: { title: string; role: AccessRole; key: "admins" | "seniors" | "mgrs" | "tls" | "agents" }[] = [
+  { title: "Admins", role: "admin", key: "admins" },
+  { title: "Senior Leaders", role: "senior", key: "seniors" },
+  { title: "Managers", role: "mgr", key: "mgrs" },
+  { title: "Team Leads", role: "tl", key: "tls" },
+  { title: "Agents", role: "agent", key: "agents" },
 ];
 
 const messageOf = (e: unknown) => (e instanceof Error ? e.message : "That did not go through. Try again.");
 
-/** Developers (rtmdevs) only: who holds Admin and Senior Leader access, add and remove them, and the history of changes. */
+/** Developers (rtmdevs) only: who may sign in and as what (the five access groups), add and remove them, and the history of changes. */
 export function AccessScreen() {
   const [view, setView] = useState<AccessPage | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -24,7 +29,7 @@ export function AccessScreen() {
   const [busy, setBusy] = useState(false);
   const [adding, setAdding] = useState(false);
   const [id, setId] = useState("");
-  const [role, setRole] = useState<AccessRole>("senior");
+  const [role, setRole] = useState<AccessRole>("agent");
   const [confirming, setConfirming] = useState<string | null>(null);
 
   useEffect(() => {
@@ -124,8 +129,8 @@ export function AccessScreen() {
         </form>
       )}
       {error && <p role="alert" className="m-0 text-base text-[#B00830]">{error}</p>}
-      {list("Admins", "admin", view.admins)}
-      {list("Senior Leaders", "senior", view.seniors)}
+      <p className="m-0 text-base text-strong">Only the people on these lists can sign in, and the list sets their role. Managers, Team Leads and Agents must also be on a Genesys floor, which gives them their team.</p>
+      {LISTS.map(l => <div key={l.role}>{list(l.title, l.role, view[l.key])}</div>)}
       <div className="panel overflow-hidden">
         <div className="panel-head"><h2 className="panel-title">History</h2></div>
         {view.historyUnavailable ? (

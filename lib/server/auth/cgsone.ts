@@ -2,12 +2,20 @@ import { MongoClient, MongoServerError, type Collection, type Document } from "m
 import { env, mongoDbName } from "@/lib/env";
 import { normalizeDomainId } from "./domainId";
 
-// CGSONE's MongoDB, shared with cgsone: RTM's two access groups, its developers group and the log of changes to the access groups.
-// Written here: `customgroups` (members of rtmadmins / rtmseniors only) and `rolegrantlogs` (app "RTM"). rtmdevs is only read.
+// CGSONE's MongoDB, shared with cgsone: RTM's five access groups (the pilot: only their members sign in, and the group
+// sets the role), its developers group and the log of changes to the access groups.
+// Written here: `customgroups` (members of the five access groups only) and `rolegrantlogs` (app "RTM"). rtmdevs is only read.
 // Collection names are copied from cgsone's own admin code; they were not confirmed against the live database.
 
-export type AccessRole = "admin" | "senior";
-export const GROUP: Record<AccessRole, "rtmadmins" | "rtmseniors"> = { admin: "rtmadmins", senior: "rtmseniors" };
+export type AccessRole = "admin" | "senior" | "mgr" | "tl" | "agent";
+export const GROUP = { admin: "rtmadmins", senior: "rtmseniors", mgr: "rtmmanagers", tl: "rtmteamleads", agent: "rtmagents" } as const satisfies Record<AccessRole, string>;
+/** The access roles, highest first. */
+export const ACCESS_ROLES: AccessRole[] = ["admin", "senior", "mgr", "tl", "agent"];
+
+/** Normalised Domain IDs in each group, by the field each group is read into. A missing group has no members. */
+export interface Members { admins: string[]; seniors: string[]; mgrs: string[]; tls: string[]; agents: string[]; devs: string[] }
+/** The Members field an access role's group is read into. */
+export const FIELD: Record<AccessRole, Exclude<keyof Members, "devs">> = { admin: "admins", senior: "seniors", mgr: "mgrs", tl: "tls", agent: "agents" };
 /** RTM's developers: they may use "View as". Managed in cgsone, never from RTM's Access screen. */
 export const DEV_GROUP = "rtmdevs";
 
@@ -15,7 +23,7 @@ export interface GrantRow { action: "grant" | "revoke"; role: AccessRole; target
 
 export interface CgsOne {
   /** Normalised Domain IDs in each group. A missing group has no members. */
-  members(): Promise<{ admins: string[]; seniors: string[]; devs: string[] }>;
+  members(): Promise<Members>;
   /** Logs first, then adds. "already" when the Domain ID is a member. Throws AccessLogError (nothing changed) or AccessApplyError (logged, not applied). */
   grant(role: AccessRole, domainId: string, by: string): Promise<"granted" | "already">;
   /** Logs first, then removes every spelling. "absent" when it was not a member. Throws as grant does. */
@@ -98,9 +106,11 @@ class MongoCgsOne implements CgsOne {
     return Array.isArray(doc?.members) ? doc.members : [];
   }
 
-  async members() {
-    const [admins, seniors, devs] = await Promise.all([this.stored("admin"), this.stored("senior"), this.storedIn(DEV_GROUP)]);
-    return { admins: normaliseMembers(admins), seniors: normaliseMembers(seniors), devs: normaliseMembers(devs) };
+  async members(): Promise<Members> {
+    const [groups, devs] = await Promise.all([Promise.all(ACCESS_ROLES.map(r => this.stored(r))), this.storedIn(DEV_GROUP)]);
+    const out = { devs: normaliseMembers(devs) } as Members;
+    ACCESS_ROLES.forEach((r, i) => { out[FIELD[r]] = normaliseMembers(groups[i]); });
+    return out;
   }
 
   private async log(action: "grant" | "revoke", role: AccessRole, id: string, by: string) {

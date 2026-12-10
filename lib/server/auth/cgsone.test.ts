@@ -13,13 +13,13 @@ describe("CGSONE access", () => {
   });
 
   it("maps roles to their groups", () => {
-    expect(GROUP).toEqual({ admin: "rtmadmins", senior: "rtmseniors" });
+    expect(GROUP).toEqual({ admin: "rtmadmins", senior: "rtmseniors", mgr: "rtmmanagers", tl: "rtmteamleads", agent: "rtmagents" });
     expect(DEV_GROUP).toBe("rtmdevs");
   });
 
   it("reads the developers group, normalised, alongside the access groups", async () => {
     const one = fakeCgsOne({ admins: ["AG11111"], devs: [" ag33333", "AG33333", "junk"] });
-    expect(await one.members()).toEqual({ admins: ["AG11111"], seniors: [], devs: ["AG33333"] });
+    expect(await one.members()).toEqual({ admins: ["AG11111"], seniors: [], mgrs: [], tls: [], agents: [], devs: ["AG33333"] });
   });
 
   it("grants once, then says already; revoking a non-member says absent and logs nothing", async () => {
@@ -36,7 +36,7 @@ describe("CGSONE access", () => {
     one.logFails = true;
     await expect(one.grant("admin", "AG12345", "AG99999")).rejects.toBeInstanceOf(AccessLogError);
     await expect(one.revoke("admin", "AG11111", "AG99999")).rejects.toBeInstanceOf(AccessLogError);
-    expect(await one.members()).toEqual({ admins: ["AG11111"], seniors: [], devs: [] });
+    expect(await one.members()).toEqual({ admins: ["AG11111"], seniors: [], mgrs: [], tls: [], agents: [], devs: [] });
   });
 
   it("history is RTM's rows only, newest first, within the limit", async () => {
@@ -92,6 +92,6 @@ describe("CGSONE access", () => {
     await expect(one.grant("admin", "AG12345", "AG99999")).rejects.toBeInstanceOf(AccessApplyError);
     await expect(one.revoke("admin", "AG11111", "AG99999")).rejects.toBeInstanceOf(AccessApplyError);
     expect(one.log).toHaveLength(2);
-    expect(await one.members()).toEqual({ admins: ["AG11111"], seniors: [], devs: [] });
+    expect(await one.members()).toEqual({ admins: ["AG11111"], seniors: [], mgrs: [], tls: [], agents: [], devs: [] });
   });
 });

@@ -139,7 +139,7 @@ describe("changing access", () => {
     cgs.logFails = true;
     expect(await changeAccess("grant", "senior", "AG33333", me(), { cgs, cgsAuth: people() })).toEqual({ status: 500, error: LOG_FAILED_TEXT });
     expect(await changeAccess("revoke", "admin", "AG22222", me(), { cgs, cgsAuth: people() })).toEqual({ status: 500, error: LOG_FAILED_TEXT });
-    expect(await cgs.members()).toEqual({ admins: ["AG11111", "AG22222"], seniors: [], devs: [] });
+    expect(await cgs.members()).toEqual({ admins: ["AG11111", "AG22222"], seniors: [], mgrs: [], tls: [], agents: [], devs: [] });
   });
 
   it("a membership write failing after its log row is 500, logged on the server without naming anyone", async () => {
@@ -192,7 +192,7 @@ describe("the access view", () => {
 
   it("without CGSONE shows the fallback Admins only, managed in settings", async () => {
     const view = await accessView({ cgs: null, cgsAuth: people() });
-    expect(view).toEqual({ admins: [{ domainId: FALLBACK, name: "Fay Back", source: "settings" }], seniors: [], history: [], managedIn: "settings" });
+    expect(view).toEqual({ admins: [{ domainId: FALLBACK, name: "Fay Back", source: "settings" }], seniors: [], mgrs: [], tls: [], agents: [], history: [], managedIn: "settings" });
   });
 
   it("history is at most 100 rows with names, and each Domain ID is looked up once", async () => {
@@ -399,6 +399,23 @@ describe("the access route", () => {
     expect((r.body as AccessView).admins.map(p => p.domainId)).toContain("AG33333");
   });
 
+  it("manages the Manager, Team Lead and Agent groups too, and shows them", async () => {
+    const cgs = fakeCgsOne({ admins: ["AG11111"], devs: ["AG11111"] });
+    const deps = { cgs, cgsAuth: people() };
+    for (const role of ["mgr", "tl", "agent"] as const) {
+      const r = await accessRequest("POST", me(), { domainId: "AG33333", role }, deps);
+      expect(r.status).toBe(200);
+    }
+    expect(cgs.stored).toMatchObject({ mgr: ["AG33333"], tl: ["AG33333"], agent: ["AG33333"] });
+    expect(cgs.log.map(r => r.role)).toEqual(["rtmmanagers", "rtmteamleads", "rtmagents"]);
+    const view = (await accessRequest("GET", me(), {}, deps)).body as AccessView;
+    expect([view.mgrs, view.tls, view.agents].map(l => l.map(p => p.domainId))).toEqual([["AG33333"], ["AG33333"], ["AG33333"]]);
+    expect(view.history[0]).toMatchObject({ action: "grant", role: "agent", targetDomainId: "AG33333" });
+    expect(await accessRequest("POST", me(), { domainId: "AG33333", role: "agent" }, deps)).toEqual({ status: 409, body: { error: "This person is already an Agent." } });
+    expect((await accessRequest("DELETE", me(), { domainId: "AG33333", role: "tl" }, deps)).status).toBe(200);
+    expect(cgs.stored.tl).toEqual([]);
+  });
+
   it("GET during an outage answers the last good copy, without history", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     const cgs = fakeCgsOne({ admins: ["AG11111"], seniors: ["AG33333"], devs: ["AG11111"] });
@@ -409,6 +426,7 @@ describe("the access route", () => {
     expect(r.body).toEqual({
       admins: [{ domainId: "AG11111", name: "Ada One", source: "cgsone" }, { domainId: FALLBACK, name: "Fay Back", source: "settings" }],
       seniors: [{ domainId: "AG33333", name: "Cy Three", source: "cgsone" }],
+      mgrs: [], tls: [], agents: [],
       history: [],
       managedIn: "cgsone",
       historyUnavailable: true,

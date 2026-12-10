@@ -1,6 +1,6 @@
 import { normalizeDomainId } from "./domainId";
 import {
-  AccessApplyError, AccessLogError, GROUP, LOG_APP, checkChange, checkLimit, normaliseMembers, roleOfGroup, spellingsOf,
+  ACCESS_ROLES, AccessApplyError, AccessLogError, FIELD, GROUP, LOG_APP, type Members, checkChange, checkLimit, normaliseMembers, roleOfGroup, spellingsOf,
   type AccessRole, type CgsOne, type GrantRow,
 } from "./cgsone";
 
@@ -11,6 +11,9 @@ export interface FakeOneSeed {
   /** Stored as given, so tests can seed other apps' spellings (lower case, spaces, junk). */
   admins?: unknown[];
   seniors?: unknown[];
+  mgrs?: unknown[];
+  tls?: unknown[];
+  agents?: unknown[];
   /** The rtmdevs group, stored as given. */
   devs?: unknown[];
   /** Stored as given (group names, other apps' rows); `app` defaults to RTM's. */
@@ -32,7 +35,9 @@ export type FakeCgsOne = CgsOne & {
 
 /** An in-memory CGSONE for tests. Mirrors the real one's checks, log-first order, group names in the log and spelling handling. */
 export function fakeCgsOne(seed: FakeOneSeed = {}): FakeCgsOne {
-  const stored: Record<AccessRole, unknown[]> = { admin: [...(seed.admins ?? [])], senior: [...(seed.seniors ?? [])] };
+  const stored: Record<AccessRole, unknown[]> = {
+    admin: [...(seed.admins ?? [])], senior: [...(seed.seniors ?? [])], mgr: [...(seed.mgrs ?? [])], tl: [...(seed.tls ?? [])], agent: [...(seed.agents ?? [])],
+  };
   const log: FakeLogRow[] = (seed.log ?? []).map(r => ({ ...r, app: r.app ?? LOG_APP }));
   const check = () => { if (fake.down) throw new Error("CGSONE is down"); };
   const need = (raw: string) => {
@@ -58,7 +63,9 @@ export function fakeCgsOne(seed: FakeOneSeed = {}): FakeCgsOne {
     down: false,
     async members() {
       check();
-      return { admins: normaliseMembers(stored.admin), seniors: normaliseMembers(stored.senior), devs: normaliseMembers(fake.devs) };
+      const out = { devs: normaliseMembers(fake.devs) } as Members;
+      for (const r of ACCESS_ROLES) out[FIELD[r]] = normaliseMembers(stored[r]);
+      return out;
     },
     async grant(role, raw, by) {
       check();

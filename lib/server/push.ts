@@ -2,7 +2,7 @@ import webpush, { type PushSubscription } from "web-push";
 import type { AlertNote, View } from "@/lib/types";
 import { alertsFor } from "@/lib/alerts";
 import type { EngineState } from "@/lib/engine/escalation";
-import { identify } from "@/lib/engine/identity";
+import { type AccessLists, identify } from "@/lib/engine/identity";
 import { inScope } from "@/lib/engine/scope";
 import { env } from "@/lib/env";
 import { accessLists } from "./auth/lists";
@@ -92,7 +92,7 @@ function send(sub: PushSubscription, note: AlertNote, log?: { view: View; level:
  * so an agent has their own nudges and a leader the call-outs in their span. null when they are not on the floor
  * or it is still starting: nothing is sent.
  */
-export function notesFor(S: EngineState, entry: Entry, batch: Batch, lists: { admins: Set<string>; seniors: Set<string> }): { view: View; notes: AlertNote[] } | null {
+export function notesFor(S: EngineState, entry: Entry, batch: Batch, lists: AccessLists): { view: View; notes: AlertNote[] } | null {
   // No session behind it: nothing says who it belongs to, so nothing is sent (the purge removes it).
   if (entry.sessionHash === null) return null;
   const view = identify(S, entry.domainId, lists);

@@ -2,7 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import type { Role, View } from "@/lib/types";
 import type { OrgId } from "@/lib/orgs";
 import type { Floor } from "@/lib/engine/scope";
-import { defaultOrg, identifyAcross, type OrgRole } from "@/lib/engine/identity";
+import { type AccessLists, defaultOrg, identifyAcross, type OrgRole } from "@/lib/engine/identity";
 import { type FloorChoice, resolveFloor } from "@/lib/server/floor";
 import type { SessionRow, Store } from "@/lib/store/store";
 import type { CgsAuth } from "./cgsauth";
@@ -59,7 +59,7 @@ export interface ResolveDeps {
   /** Whether this session's own simulator or demo floor is running. */
   privateExists: (kind: "sim" | "demo") => boolean;
   /** `devs` (rtmdevs) may use "View as", whatever their role. */
-  lists: { admins: Set<string>; seniors: Set<string>; devs: Set<string> };
+  lists: AccessLists & { devs: Set<string> };
   /** The view chosen through "View as", if any. */
   viewCookie: View | null;
   /** Told the push endpoints that went with a session that has just ended. */

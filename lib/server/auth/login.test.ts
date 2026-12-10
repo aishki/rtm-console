@@ -50,7 +50,7 @@ const deps = (over: Partial<LoginDeps> = {}): LoginDeps & { created: SessionRow[
   return {
     cgs: seed(),
     floors: () => one(floor),
-    lists: { admins: new Set([ADMIN]), seniors: new Set<string>() },
+    lists: { admins: new Set([ADMIN]), seniors: new Set<string>(), mgrs: new Set<string>(), tls: new Set<string>(), agents: new Set([ID]) },
     store: { createSession: vi.fn(async (row: SessionRow) => { created.push(row); }) },
     created,
     ...over,
@@ -79,13 +79,12 @@ describe("checkDomainId", () => {
     expect(await checkDomainId(deps({ floors: () => one(null) }), ID, "ip", now)).toEqual({ status: 503, error: STARTING });
   });
 
-  it("answers every unlisted ID the same 503 while the floor starts, without asking CGSAuth", async () => {
+  it("answers a group member 503 while the floor starts, and anyone in no group 404 at once, without asking CGSAuth", async () => {
     const cgs = seed();
     const asked = [vi.spyOn(cgs, "associate"), vi.spyOn(cgs, "credential")];
     const d = deps({ cgs, floors: () => one(null) });
     expect(await checkDomainId(d, ID, "ip", now)).toEqual({ status: 503, error: STARTING });
-    expect(await checkDomainId(d, "AG00000", "ip", now)).toEqual({ status: 503, error: STARTING });
-    expect(await checkDomainId(deps({ cgs, floors: () => one({ ...floor, agents: [] }) }), "AG00000", "ip", now)).toEqual({ status: 503, error: STARTING });
+    expect(await checkDomainId(d, "AG00000", "ip", now)).toEqual({ status: 404, error: UNKNOWN });
     for (const spy of asked) expect(spy).not.toHaveBeenCalled();
   });
 

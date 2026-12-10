@@ -95,7 +95,7 @@ describe("resolveSession", () => {
     agents: [{ id: 0, uid: "u-ann", name: "Agent, Ann - AG12345" } as Floor["agents"][number]],
     people: {},
   };
-  const lists = { admins: new Set(["AG99999"]), seniors: new Set<string>(), devs: new Set<string>() };
+  const lists = { admins: new Set(["AG99999"]), seniors: new Set<string>(), mgrs: new Set<string>(), tls: new Set<string>(), agents: new Set([ID]), devs: new Set<string>() };
   const withDevs = (...devs: string[]) => ({ ...lists, devs: new Set(devs) });
   const ann = [{ org: "commercial" as const, role: "agent" as const, who: "u-ann" }];
   const allOrgs = (role: "admin" | "senior") => (["commercial", "gbd", "specialty"] as const).map(org => ({ org, role, who: null }));
@@ -196,29 +196,34 @@ describe("resolveSession", () => {
       people: { "s-ag": { name: "Agent, Ann - AG12345", supervisor: "s-tl" }, "s-tl": { name: "Kim, Di - AG60006", supervisor: null } },
     };
     const floors = [{ org: "gbd" as const, floor: tlFloor }, { org: "specialty" as const, floor: agentFloor }];
-    const both = [{ org: "gbd", role: "tl", who: "g-tl" }, { org: "specialty", role: "agent", who: "s-ag" }];
+    // In rtmteamleads: a Team Lead on every floor they are found on, whatever Genesys says; the uid follows the floor.
+    const asTl = { ...lists, agents: new Set<string>(), tls: new Set([ID]) };
+    const both = [{ org: "gbd", role: "tl", who: "g-tl" }, { org: "specialty", role: "tl", who: "s-ag" }];
 
-    it("role follows the floor being viewed", async () => {
-      const r = await resolveSession(row({ floor: "specialty" }), deps({ floors }), t0);
+    it("the group's role holds on every floor; the uid follows the floor being viewed", async () => {
+      const r = await resolveSession(row({ floor: "specialty" }), deps({ floors, lists: asTl }), t0);
       expect(r).toEqual({
-        me: { domainId: ID, name: "Test Agent", role: "agent", who: "s-ag", org: "specialty" },
-        view: { role: "agent", who: "s-ag" },
+        me: { domainId: ID, name: "Test Agent", role: "tl", who: "s-ag", org: "specialty" },
+        view: { role: "tl", who: "s-ag" },
         floor: "specialty",
         orgs: both,
       });
-      const tl = await resolveSession(row({ floor: "gbd" }), deps({ floors }), t0);
-      expect(tl && "me" in tl && tl.me).toEqual({ domainId: ID, name: "Test Agent", role: "tl", who: "g-tl", org: "gbd" });
+      const gbd = await resolveSession(row({ floor: "gbd" }), deps({ floors, lists: asTl }), t0);
+      expect(gbd && "me" in gbd && gbd.me).toEqual({ domainId: ID, name: "Test Agent", role: "tl", who: "g-tl", org: "gbd" });
     });
-    it("opens on the highest role when nothing is chosen", async () => {
-      const r = await resolveSession(row(), deps({ floors }), t0);
+    it("opens on the first org in ORGS order when nothing is chosen", async () => {
+      const r = await resolveSession(row(), deps({ floors, lists: asTl }), t0);
       expect(r && "floor" in r && r.floor).toBe("gbd");
     });
     it("falls back to the default org for an org they left, and keeps the choice", async () => {
-      const d = deps({ floors });
+      const d = deps({ floors, lists: asTl });
       const r = await resolveSession(row({ floor: "commercial" }), d, t0);
       expect(r && "me" in r && r.me).toMatchObject({ role: "tl", org: "gbd" });
       expect(r && "floor" in r && r.floor).toBe("gbd");
       expect(d.sessions.setSessionFloor).not.toHaveBeenCalled();
+    });
+    it("ends access for someone taken out of every group: their next request has no access", async () => {
+      expect(await resolveSession(row(), deps({ floors, lists: { ...lists, agents: new Set<string>() } }), t0)).toEqual({ denied: "no-access" });
     });
     it("a listed admin with no floors opens on commercial, on all three orgs", async () => {
       const r = await resolveSession(row({ domainId: "AG99999" }), deps({ floors: [] }), t0);
