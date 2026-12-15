@@ -17,8 +17,10 @@ import type { FiredInfo, NotificationSent, RosterNames, SavedSubscription, Sourc
 
 /** Edits to one rule by one person within this long become one version, so typing a threshold is not a version per keystroke. */
 export const FOLD_MS = 2000;
-/** How long to wait before trying a failed write again. */
+/** How long to wait before trying a failed write again. Each failure in a row doubles it, up to MAX_RETRY_MS. */
 const RETRY_MS = 5000;
+/** The longest wait between tries: PostgreSQL logs each failed statement in full, so trying often for hours can fill its disk. */
+export const MAX_RETRY_MS = 300_000;
 /** Tries before a write that retrying cannot fix is dropped (see `cannotSucceed`). */
 export const GIVE_UP_AFTER = 3;
 
@@ -301,7 +303,7 @@ async function readQueueMap(db: Kysely<DB>): Promise<QueueMapRow[]> {
 
 /**
  * Keeps records in PostgreSQL. Writes wait in a queue, in the order they happened, and each is
- * written in its own transaction; a failed write is tried again, with the ones after it, in the same order,
+ * written in its own transaction; a failed write is tried again after a growing wait, with the ones after it, in the same order,
  * unless retrying cannot fix it: then it is dropped after a few tries so the rest can go on.
  * `importDir` is where the files from before the database are read once, while their tables are empty.
  */
@@ -319,12 +321,16 @@ export function postgresStore(db: Kysely<DB>, opts: { foldMs?: number; retryMs?:
 
   /** When the next flush is due. A write that can wait never puts off one already due sooner. */
   let due = Infinity;
-  const schedule = (ms: number) => {
-    const at = Date.now() + ms;
+  /** Failures since a write last went through (or was dropped), and when the next try may start: a new write does not bring it forward. */
+  let failedInRow = 0;
+  let retryAt = 0;
+  const schedule = (wait: number) => {
+    const now = Date.now();
+    const at = Math.max(now + wait, retryAt);
     if (timer !== undefined && at >= due) return;
     clearTimeout(timer);
     due = at;
-    timer = setTimeout(() => { timer = undefined; due = Infinity; void flush(); }, ms);
+    timer = setTimeout(() => { timer = undefined; due = Infinity; void flush(); }, at - now);
     timer.unref?.();
   };
 
@@ -395,6 +401,7 @@ export function postgresStore(db: Kysely<DB>, opts: { foldMs?: number; retryMs?:
         try {
           await writeOne(e);
           queue.shift();
+          failedInRow = 0; retryAt = 0;
         } catch (err) {
           const why = err instanceof Error ? err.message : err;
           const tries = (failures.get(e) ?? 0) + 1;
@@ -402,12 +409,18 @@ export function postgresStore(db: Kysely<DB>, opts: { foldMs?: number; retryMs?:
             // Trying it forever would hold up every write behind it, and the database logs each failed statement in full.
             queue.shift();
             failures.delete(e);
+            failedInRow = 0; retryAt = 0;
             log(`Saving ${describe(e)} failed ${tries} times in a way trying again cannot fix, so it was dropped. ${why}`);
             continue;
           }
           failures.set(e, tries);
-          log(`Saving ${describe(e)} failed; trying again in ${retryMs / 1000}s. ${why}`);
-          schedule(retryMs);
+          const wait = Math.min(retryMs * 2 ** failedInRow++, MAX_RETRY_MS);
+          retryAt = Date.now() + wait;
+          log(`Saving ${describe(e)} failed; trying again in ${wait / 1000}s. ${why}`);
+          // A write that arrived during this try may have set an earlier timer.
+          clearTimeout(timer);
+          timer = undefined; due = Infinity;
+          schedule(wait);
           return;
         } finally {
           inFlight = null;
