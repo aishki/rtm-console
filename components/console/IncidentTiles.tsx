@@ -2,7 +2,8 @@
 
 import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from "react";
 import { NO_LEADER, causeSummary } from "@/lib/engine/format";
-import type { AgentLeads, AgentView, Incident } from "@/lib/types";
+import type { IncidentAgg } from "@/lib/incidentAgg";
+import type { AgentLeads, AgentView } from "@/lib/types";
 import { SearchBox, nameOrIdMatches } from "@/components/ui/SearchBox";
 
 /** Collapsed, the tiles show this many rows; the part-row peeking out at the bottom says there is more to scroll. */
@@ -26,12 +27,9 @@ function measureCap(grid: HTMLElement): number | null {
 }
 
 /** Agents with incident reports: one tile per agent, with why each incident was opened. */
-export function IncidentTiles({ incidents, agents, leads }: { incidents: Incident[]; agents: AgentView[]; leads: Record<string, AgentLeads> }) {
-  const byAgent = new Map<string, Incident[]>();
-  // By uid: two agents with the same name keep separate tiles.
-  for (const i of incidents) byAgent.set(i.agentId, [...(byAgent.get(i.agentId) ?? []), i]);
+export function IncidentTiles({ incidents, agents, leads }: { incidents: IncidentAgg[]; agents: AgentView[]; leads: Record<string, AgentLeads> }) {
   const [query, setQuery] = useState("");
-  const shown = [...byAgent].filter(([, list]) => nameOrIdMatches(list[0].agent, query));
+  const shown = incidents.filter(a => nameOrIdMatches(a.name, query));
   const searching = !!query.trim();
 
   const panel = useRef<HTMLDivElement>(null);
@@ -81,7 +79,7 @@ export function IncidentTiles({ incidents, agents, leads }: { incidents: Inciden
       <div className="panel-head">
         <h2 className="panel-title">Agents with incident reports</h2>
         <span className="panel-sub">
-          Your span · why each incident was opened · {searching ? `${shown.length} of ` : ""}{byAgent.size} agent{byAgent.size === 1 ? "" : "s"}
+          Your span · why each incident was opened · {searching ? `${shown.length} of ` : ""}{incidents.length} agent{incidents.length === 1 ? "" : "s"}
         </span>
         <div className="flex-1" />
         <SearchBox value={query} onChange={setQuery} aria-label="Search agents with incident reports" placeholder="Search name or ID" className="w-full sm:w-[280px]" height="h-9" />
@@ -99,10 +97,9 @@ export function IncidentTiles({ incidents, agents, leads }: { incidents: Inciden
           {searching && !shown.length && (
             <span className="col-span-full py-2 text-sm text-muted">No agents with incident reports match “{query.trim()}”.</span>
           )}
-          {shown.map(([uid, list]) => {
-            const name = list[0].agent;
-            const team = agents.find(a => a.uid === uid)?.team ?? list[0].team;
-            const open = list.some(i => i.status !== "Closed");
+          {shown.map(({ agentId: uid, name, total, open: unfinished, rules, teams }) => {
+            const team = agents.find(a => a.uid === uid)?.team ?? Object.keys(teams)[0];
+            const open = unfinished > 0;
             return (
               <div
                 key={uid}
@@ -111,14 +108,14 @@ export function IncidentTiles({ incidents, agents, leads }: { incidents: Inciden
                 {/* The count stays in the top-right corner, however many lines the name takes. */}
                 <div className="flex items-baseline justify-between gap-2">
                   <span className="min-w-0 text-[15px] font-semibold [overflow-wrap:anywhere]">{name}</span>
-                  <span className="shrink-0 whitespace-nowrap font-ui text-xs font-semibold text-error-text">{list.length} IR{list.length > 1 ? "s" : ""}{open ? "" : " · all closed"}</span>
+                  <span className="shrink-0 whitespace-nowrap font-ui text-xs font-semibold text-error-text">{total} IR{total > 1 ? "s" : ""}{open ? "" : " · all closed"}</span>
                 </div>
                 {/* A long team name is cut with an ellipsis (full name on hover); the Team Lead always stays in view. */}
                 <span className="flex min-w-0 text-xs text-muted">
                   <span className="truncate" title={team}>{team}</span>
                   <span className="shrink-0 whitespace-pre"> · TL {leads[uid]?.tl ?? NO_LEADER}</span>
                 </span>
-                <span className="text-pretty text-[13px] leading-normal">Cause: {causeSummary(list)}</span>
+                <span className="text-pretty text-[13px] leading-normal">Cause: {causeSummary(rules)}</span>
               </div>
             );
           })}

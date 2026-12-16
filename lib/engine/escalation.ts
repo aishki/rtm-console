@@ -73,7 +73,14 @@ export interface EngineState {
   rev: number;
   /** Bumped when call-outs leave the ledger (a new day, a reset, a restore): a stream then sends its window and totals again. */
   ledgerEpoch: number;
+  /** Bumped on every change to the incidents. Never reset. */
+  incidentRev: number;
+  /** `incidentRev` when one of an agent's incidents last changed, by uid. An agent with no change since a reset or restore is left out. */
+  incidentRevs: Record<string, number>;
 }
+
+/** Note a change to one of an agent's incidents. Every change to one must call this, or open screens miss it. */
+export const touchIncidents = (S: EngineState, agentId: string): void => { S.incidentRevs[agentId] = ++S.incidentRev; };
 
 /** The name a nudge greets with. Gencloud names read "Last, First Middle - ID". */
 export const firstName = (name: string): string => (name.includes(",") ? name.slice(name.indexOf(",") + 1) : name).trim().split(" ")[0];
@@ -98,6 +105,7 @@ export function stageFor(route: Route, strikes: number): Stage {
 export function openIncident(S: EngineState, counter: IncidentCounter, agent: Agent, r: Rule, strikes: number): string {
   const inc = counter.next();
   S.incidents.unshift({ inc, t: S.t, agent: agent.name, agentId: agent.uid, team: agent.team, rule: r.name, ruleId: r.id, instances: strikes, status: "Open", disposition: "", closedT: null });
+  touchIncidents(S, agent.uid);
   return inc;
 }
 

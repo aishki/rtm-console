@@ -1,3 +1,4 @@
+import type { IncidentAgg } from "@/lib/incidentAgg";
 import type { Agent } from "@/lib/types";
 
 const pad = (n: number) => String(n).padStart(2, "0");
@@ -32,18 +33,10 @@ export const NO_LEADER = "(none in Genesys)";
  * "Extended ACW ×3" for a single incident, "Prolonged offline: 12 IRs, latest ×14" for several.
  * Closed ones are marked, so a long run of repeats stays one line.
  */
-export function causeSummary(list: { rule: string; instances: number; status: string }[]): string {
-  const by = new Map<string, { n: number; open: number; latest: number }>();
-  for (const i of list) {
-    const c = by.get(i.rule) ?? { n: 0, open: 0, latest: 0 };
-    c.n++;
-    if (i.status !== "Closed") c.open++;
-    c.latest = Math.max(c.latest, i.instances);
-    by.set(i.rule, c);
-  }
-  return [...by].map(([rule, c]) => {
-    const closed = c.open === 0 ? " (closed)" : c.open < c.n ? ` (${c.open.toLocaleString("en-US")} open)` : "";
-    return c.n === 1 ? `${rule} ×${c.latest}${closed}` : `${rule}: ${c.n.toLocaleString("en-US")} IRs, latest ×${c.latest}${closed}`;
+export function causeSummary(rules: IncidentAgg["rules"]): string {
+  return Object.entries(rules).map(([rule, [n, open, latest]]) => {
+    const closed = open === 0 ? " (closed)" : open < n ? ` (${open.toLocaleString("en-US")} open)` : "";
+    return n === 1 ? `${rule} ×${latest}${closed}` : `${rule}: ${n.toLocaleString("en-US")} IRs, latest ×${latest}${closed}`;
   }).join(" · ");
 }
 

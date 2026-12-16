@@ -201,7 +201,8 @@ export function AgentGridToolbar(props: AgentGridToolbarProps): JSX.Element;
 export interface TriggerCardProps { alert: Instance; onAck: (n: number) => void; onDraft: (alert: Instance) => void }
 export function TriggerCard(props: TriggerCardProps): JSX.Element;
 
-export interface IncidentTilesProps { incidents: Incident[]; agents: Agent[]; org: Team[] }
+export interface IncidentAgg { agentId: string; name: string; total: number; open: number; rules: Record<string, [count: number, open: number, latest: number]>; teams: Record<string, number>; seq: number; rev: number }
+export interface IncidentTilesProps { incidents: IncidentAgg[]; agents: Agent[]; org: Team[] }
 export function IncidentTiles(props: IncidentTilesProps): JSX.Element;
 
 // ---------- chrome ----------

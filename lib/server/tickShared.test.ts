@@ -4,7 +4,7 @@ import type { EngineState } from "@/lib/engine/escalation";
 import { scopeAgents, scopeIncidents, scopeLedger } from "@/lib/engine/scope";
 import type { View } from "@/lib/types";
 import { simFloor } from "./streamHarness";
-import { agentByUid, changedSince, incidentsByAgent, incidentsPrint, ledgerAggs, ledgerByAgent } from "./tickShared";
+import { agentByUid, changedSince, incidentAggs, ledgerAggs, ledgerByAgent } from "./tickShared";
 import { type LedgerAgg, buildAggs } from "@/lib/ledgerAgg";
 
 const inst = (n: number, rev: number) => ({ n, rev }) as Instance;
@@ -27,11 +27,23 @@ describe("changedSince", () => {
   });
 });
 
-describe("incidentsPrint", () => {
-  it("is the incident list as JSON, once per batch", () => {
-    const b = { toasts: [], nudges: [] };
-    expect(incidentsPrint(S, b)).toBe(JSON.stringify(S.incidents));
-    expect(incidentsPrint({ ...S, incidents: [] } as unknown as EngineState, b)).toBe(JSON.stringify(S.incidents));
+describe("incidentAggs", () => {
+  it("is built once, and again only after an incident changed", () => {
+    const { rt } = simFloor({ agents: 120, seconds: 1800, seed: 3 });
+    const E = rt.engine.S;
+    const before = incidentAggs(E);
+    expect(incidentAggs(E)).toBe(before);
+    const i = E.incidents[0];
+    rt.engine.invAction(i.inc, "start", undefined, { role: "admin", who: null });
+    const started = incidentAggs(E);
+    expect(started.text.get(i.agentId)).not.toBe(before.text.get(i.agentId));
+    // Notes change no count, but a screen showing them must hear of it.
+    rt.engine.invAction(i.inc, "note", "Checked the queue", { role: "admin", who: null });
+    expect(incidentAggs(E).text.get(i.agentId)).not.toBe(started.text.get(i.agentId));
+    // A step that does not fit the status changes nothing.
+    const noted = incidentAggs(E);
+    rt.engine.invAction(i.inc, "start", undefined, { role: "admin", who: null });
+    expect(incidentAggs(E)).toBe(noted);
   });
 });
 
@@ -50,7 +62,7 @@ describe("agent indexes", () => {
       for (const uid of uids) {
         const v = agentView(uid);
         expect(agentByUid(E, b).get(uid) ? [agentByUid(E, b).get(uid)] : []).toEqual(scopeAgents(E, v));
-        expect(incidentsByAgent(E, b).get(uid) ?? []).toEqual(scopeIncidents(E, v, E.incidents));
+        expect(incidentAggs(E).aggs.get(uid)?.total ?? 0).toBe(scopeIncidents(E, v, E.incidents).length);
         expect(ledgerByAgent(E, b, rev).get(uid) ?? []).toEqual(scopeLedger(E, v, changedSince(E, b, rev)));
       }
     }

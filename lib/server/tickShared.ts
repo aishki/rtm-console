@@ -1,12 +1,13 @@
 import type { EngineState } from "@/lib/engine/escalation";
-import type { Agent, Incident, Instance } from "@/lib/types";
+import type { Agent, Instance } from "@/lib/types";
 import type { Batch } from "./runtime";
+import { type IncidentAgg, buildIncidentAggs } from "@/lib/incidentAgg";
 import { type LedgerAgg, aggKey, buildAggs } from "@/lib/ledgerAgg";
 
 /** Work every stream needs the same answer to, done once per tick (keyed by the batch, so it cannot outlive it). */
 interface Shared {
-  changed: Map<number, Instance[]>; incidents?: string; incidentText?: Map<Incident, string>;
-  byUid?: Map<string, Agent>; incidentsBy?: Map<string, Incident[]>; ledgerBy: Map<number, Map<string, Instance[]>>;
+  changed: Map<number, Instance[]>;
+  byUid?: Map<string, Agent>; ledgerBy: Map<number, Map<string, Instance[]>>;
 }
 const shared = new WeakMap<Batch, Shared>();
 const sharedOf = (b: Batch): Shared => {
@@ -27,37 +28,10 @@ export function changedSince(S: EngineState, b: Batch, rev: number): Instance[] 
   return list;
 }
 
-/** The whole incident list as JSON, once per batch: streams compare it with what they last saw. */
-export function incidentsPrint(S: EngineState, b: Batch): string {
-  const s = sharedOf(b);
-  return (s.incidents ??= JSON.stringify(S.incidents));
-}
-
-/** One incident as JSON, once per batch: each stream compares it with what it last sent. */
-export function incidentText(b: Batch, i: Incident): string {
-  const texts = (sharedOf(b).incidentText ??= new Map());
-  let text = texts.get(i);
-  if (text === undefined) texts.set(i, (text = JSON.stringify(i)));
-  return text;
-}
-
 /** Every agent on the floor by uid, once per batch: an agent's stream reads its own row instead of filtering the floor. */
 export function agentByUid(S: EngineState, b: Batch): Map<string, Agent> {
   const s = sharedOf(b);
   return (s.byUid ??= new Map(S.agents.map(a => [a.uid, a])));
-}
-
-/** The incidents of each agent (by uid), in the order of S.incidents. Unscoped engine data, shared by every stream. */
-export function incidentsByAgent(S: EngineState, b: Batch): Map<string, Incident[]> {
-  const s = sharedOf(b);
-  if (!s.incidentsBy) {
-    s.incidentsBy = new Map();
-    for (const i of S.incidents) {
-      const list = s.incidentsBy.get(i.agentId);
-      if (list) list.push(i); else s.incidentsBy.set(i.agentId, [i]);
-    }
-  }
-  return s.incidentsBy;
 }
 
 /** The ledger entries changed after `rev` grouped by agent uid, newest first. Floor call-outs belong to no agent. */
@@ -135,4 +109,18 @@ export function ledgerAggs(S: EngineState, hint?: { from: number; changed: Insta
   }
   c.rev = S.rev;
   return c.aggs;
+}
+
+/** Every agent's incident counts, unscoped, and each one as JSON for comparing with what a stream last sent. */
+export interface IncidentAggs { rev: number; aggs: Map<string, IncidentAgg>; text: Map<string, string> }
+const incidentAggCache = new WeakMap<EngineState, IncidentAggs>();
+
+/** The incident counts, shared by every stream and first snapshot, and built again only when an incident changed. */
+export function incidentAggs(S: EngineState): IncidentAggs {
+  let c = incidentAggCache.get(S);
+  if (!c || c.rev !== S.incidentRev) {
+    const aggs = buildIncidentAggs(S.incidents, S.incidentRevs);
+    incidentAggCache.set(S, (c = { rev: S.incidentRev, aggs, text: new Map([...aggs].map(([uid, a]) => [uid, JSON.stringify(a)])) }));
+  }
+  return c;
 }

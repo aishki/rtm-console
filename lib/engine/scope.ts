@@ -61,7 +61,8 @@ export function inScope(f: Floor, v: View, r: Pick<Instance, "agentId" | "isFloo
   return r.agentId !== null && inSpan(f.people, v, r.agentId);
 }
 export const scopeLedger = (f: Floor, v: View, ledger: Instance[]): Instance[] => ledger.filter(r => inScope(f, v, r));
-export const scopeIncidents = (f: Floor, v: View, incidents: Incident[]): Incident[] => incidents.filter(i => inSpan(f.people, v, i.agentId));
+/** Incidents, or anything else kept per agent. */
+export const scopeIncidents = <T extends Pick<Incident, "agentId">>(f: Floor, v: View, incidents: T[]): T[] => incidents.filter(i => inSpan(f.people, v, i.agentId));
 
 const agentPerson = (a: Agent): Person => ({ key: a.uid, name: a.name });
 const byName = (a: Person, b: Person) => a.name.localeCompare(b.name);
