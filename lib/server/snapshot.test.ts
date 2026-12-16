@@ -18,7 +18,7 @@ import { peopleFor } from "@/lib/engine/scope";
 // Real implementations, wrapped so a test can see whether a snapshot used the per-batch indexes.
 vi.mock("./tickShared", async orig => {
   const m = await orig<typeof import("./tickShared")>();
-  return { ...m, incidentsPrint: vi.fn(m.incidentsPrint), agentByUid: vi.fn(m.agentByUid), incidentsByAgent: vi.fn(m.incidentsByAgent) };
+  return { ...m, agentByUid: vi.fn(m.agentByUid) };
 });
 
 const ORG: Team[] = [
@@ -214,7 +214,7 @@ describe("tickMsg deltas for one connection", () => {
     const { init, engine, next } = connected();
     expect(init.agents).toHaveLength(3);
     expect(init.rules).toBeDefined();
-    expect(init.incidents).toBeDefined();
+    expect(init.incidentAgg).toBeDefined();
     expect(init.org).toBeDefined();
     expect(init.queues).toBeDefined();
     engine.tick();
@@ -222,7 +222,8 @@ describe("tickMsg deltas for one connection", () => {
     expect(m.agents).toBeUndefined();
     expect(m.agentsChanged).toBeUndefined();
     expect(m.rules).toBeUndefined();
-    expect(m.incidents).toBeUndefined();
+    expect(m.incidentAgg).toBeUndefined();
+    expect(m.incidentAggChanged).toBeUndefined();
     expect(m.org).toBeUndefined();
     expect(m.queues).toBeUndefined();
   });
@@ -318,55 +319,40 @@ describe("tickMsg ledger and incidents across ticks", () => {
     engine.ingest.onAgentState({ uid: "u-amara", state: "acw" });
     for (let k = 0; k < 3; k++) { for (let i = 0; i < 125; i++) step(); engine.ingest.onAgentState({ uid: "u-amara", state: "avail" }); step(); engine.ingest.onAgentState({ uid: "u-amara", state: "acw" }); }
     expect(engine.S.incidents).toHaveLength(1);
-    expect(step().every(m => m.incidents === undefined && m.incidentsChanged === undefined)).toBe(true);
+    expect(step().every(m => m.incidentAgg === undefined && m.incidentAggChanged === undefined)).toBe(true);
     const count = engine.S.incidents.length;
     engine.invAction(engine.S.incidents[0].inc, "start", undefined, { role: "admin", who: null });
     expect(engine.S.incidents).toHaveLength(count);
     const [tl, amara, bea] = step();
-    expect(tl.incidentsChanged![0].status).toBe("Investigating");
-    expect(amara.incidentsChanged![0].status).toBe("Investigating");
-    expect(bea.incidentsChanged).toBeUndefined();
-    expect([tl, amara, bea].every(m => m.incidents === undefined)).toBe(true);
+    expect(tl.incidentAggChanged).toMatchObject([{ agentId: "u-amara", total: 1, open: 1 }]);
+    expect(amara.incidentAggChanged).toEqual(tl.incidentAggChanged);
+    expect(bea.incidentAggChanged).toBeUndefined();
+    expect([tl, amara, bea].every(m => m.incidentAgg === undefined)).toBe(true);
   });
 
-  describe("with a long list of unfinished incidents", () => {
+  it("a long list of unfinished incidents goes as counts, however long it is", () => {
+    const s = setup();
+    const { engine } = s;
+    const of = (n: number, uid: string) => ({ inc: `INC-2026-${n}`, t: n, agent: uid, agentId: uid, team: "T", rule: "Extended ACW", ruleId: "acw", instances: 3, status: "Open", disposition: "", closedT: null }) as unknown as typeof engine.S.incidents[number];
+    engine.restore({ date: "", ledger: [], strikes: {}, floorFired: [], incidents: Array.from({ length: 50_000 }, (_, i) => of(50_000 - i, i % 2 ? "u-amara" : "u-bea")) } as never, "2026-12-17");
     const admin: View = { role: "admin", who: null };
-    const incident = (n: number) => ({ inc: `INC-2026-${n}`, t: n, agent: "Amara", agentId: "u-amara", team: "T", rule: "Extended ACW", ruleId: "acw", instances: 3, status: "Open", disposition: "", closedT: null }) as unknown as Runtime["engine"]["S"]["incidents"][number];
-    function open() {
-      const s = setup();
-      const { S } = s.engine;
-      S.incidents = Array.from({ length: 5000 }, (_, i) => incident(5000 - i));
-      const sent = newSent();
-      let data = mergeMsg(emptyData(), tickMsg(s.rt, admin, null, { toasts: [], nudges: [] }, sent));
-      const next = () => {
-        const m = tickMsg(s.rt, admin, s.now(), { toasts: [], nudges: [] }, sent);
-        data = mergeMsg(data, JSON.parse(JSON.stringify(m)));
-        expect(data.incidents).toEqual(S.incidents);
-        return m;
-      };
-      next();
-      return { S, next };
-    }
-
-    it("a change and a new one send only those two, not the list", () => {
-      const { S, next } = open();
-      S.incidents[4000].status = "Investigating";
-      S.incidents.unshift(incident(5001));
-      const m = next();
-      expect(m.incidents).toBeUndefined();
-      expect(m.incidentsChanged!.map(i => i.inc)).toEqual(["INC-2026-5001", "INC-2026-1000"]);
-      expect(JSON.stringify(m.incidentsChanged).length).toBeLessThan(1000);
-      expect(next().incidentsChanged).toBeUndefined();
-    });
-
-    it("one leaving the list, or an older one joining it, sends the list again", () => {
-      const { S, next } = open();
-      S.incidents.splice(10, 1);
-      expect(next().incidents).toHaveLength(4999);
-      S.incidents.push(incident(0));
-      expect(next().incidents).toHaveLength(5000);
-      expect(next().incidents).toBeUndefined();
-    });
+    const sent = newSent();
+    const first = tickMsg(s.rt, admin, null, { toasts: [], nudges: [] }, sent);
+    let data = mergeMsg(emptyData(), first);
+    expect(first.incidentAgg).toHaveLength(2);
+    expect(JSON.stringify(first.incidentAgg).length).toBeLessThan(1000);
+    const since = s.now();
+    // The older agent of the two changes: only theirs is sent, and their place in the list is kept.
+    engine.invAction("INC-2026-1", "start", undefined, admin);
+    const m = tickMsg(s.rt, admin, since, { toasts: [], nudges: [] }, sent);
+    expect(m.incidentAgg).toBeUndefined();
+    expect(m.incidentAggChanged!.map(a => a.agentId)).toEqual(["u-amara"]);
+    data = mergeMsg(data, m);
+    expect(data.incidentAgg).toEqual(tickMsg(s.rt, admin, null, { toasts: [], nudges: [] }, newSent()).incidentAgg);
+    expect(data.incidentAgg.map(a => a.agentId)).toEqual(["u-bea", "u-amara"]);
+    // An agent with none left (a reset) sends the whole set again.
+    engine.restore({ date: "", ledger: [], strikes: {}, floorFired: [], incidents: [of(1, "u-bea")] } as never, "2026-12-17");
+    expect(tickMsg(s.rt, admin, since, { toasts: [], nudges: [] }, sent).incidentAgg!.map(a => a.agentId)).toEqual(["u-bea"]);
   });
 });
 
@@ -402,7 +388,7 @@ describe("an agent view without a person", () => {
       const msg = tickMsg(rt, view, since, b, newSent());
       expect(msg.ledger).toEqual([]);
       expect(msg.agents ?? []).toEqual([]);
-      expect(msg.incidents ?? []).toEqual([]);
+      expect(msg.incidentAgg ?? []).toEqual([]);
     }
   });
 });
@@ -410,15 +396,16 @@ describe("an agent view without a person", () => {
 describe("a first snapshot", () => {
   it("skips the per-batch whole-floor work, and the first tick after it sends no incidents", () => {
     const { rt, now } = setup();
-    const spies = [shared.incidentsPrint, shared.agentByUid, shared.incidentsByAgent] as unknown as { mockClear(): void; mock: { calls: unknown[] } }[];
+    const spies = [shared.agentByUid] as unknown as { mockClear(): void; mock: { calls: unknown[] } }[];
     for (const view of [ADMIN, { role: "agent", who: "u-amara" }] as View[]) {
       spies.forEach(f => f.mockClear());
       const sent = newSent();
       const snap = tickMsg(rt, view, null, { toasts: [], nudges: [] }, sent);
-      expect(spies.map(f => f.mock.calls.length)).toEqual([0, 0, 0]);
+      expect(spies.map(f => f.mock.calls.length)).toEqual([0]);
       if (view.role === "agent") expect(snap.agents?.map(a => a.id)).toEqual([0]);
       const tick = tickMsg(rt, view, now(), { toasts: [], nudges: [] }, sent);
-      expect(tick.incidents).toBeUndefined();
+      expect(tick.incidentAgg).toBeUndefined();
+      expect(tick.incidentAggChanged).toBeUndefined();
     }
   });
 });

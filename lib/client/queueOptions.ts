@@ -4,12 +4,12 @@ import { queueKey } from "@/lib/queueStats";
 import { UNMAPPED } from "@/lib/queueTree";
 
 /**
- * Queue filter options for a list of rows: each queue the rows name, with how many rows it has,
+ * Queue filter options: each queue in `queues` with its count (a queue may come more than once; its counts add up),
  * grouped under "Tower · LOB" from the queue mapping (unmapped queues last).
  */
-export function queueFilterOptions(queues: string[], map: QueueMapRow[]): MultiOption[] {
+export function queueFilterOptions(queues: Iterable<[queue: string, n: number]>, map: QueueMapRow[]): MultiOption[] {
   const counts = new Map<string, number>();
-  for (const q of queues) if (q) counts.set(q, (counts.get(q) ?? 0) + 1);
+  for (const [q, n] of queues) if (q) counts.set(q, (counts.get(q) ?? 0) + n);
   const lobOf = new Map<string, string>();
   for (const r of map) if (!lobOf.has(queueKey(r.queue))) lobOf.set(queueKey(r.queue), `${r.tower} · ${r.lob || r.subTower || r.tower}`);
   return [...counts]

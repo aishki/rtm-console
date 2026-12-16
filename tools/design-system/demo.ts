@@ -2,6 +2,7 @@ import { defaultRules, isBreach, isCrit } from "@/lib/engine/rules";
 import { toView, withTimes } from "@/lib/agentTimes";
 import { type People, leadersOf, peopleDirectory } from "@/lib/engine/scope";
 import type { Agent, AgentView, Incident, Instance, NudgeEvent, Team } from "@/lib/types";
+import { buildIncidentAggs } from "@/lib/incidentAgg";
 import { useConsole } from "@/lib/client/store";
 
 // Sample floor for the previews. Every name, ID and number here is invented.
@@ -60,13 +61,15 @@ const breachOf = (v: AgentView): "crit" | "warn" | null => {
   return isBreach(x, rules) ? (isCrit(x, rules) ? "crit" : "warn") : null;
 };
 
+const incidentAgg = [...buildIncidentAggs(incidents).values()];
+
 /** Sample data, and `use()` to load it into the stand-in store that Navbar, ContextBar, the toasts and the nudge read. */
 export const demo = {
-  org, agents: views, ledger, incidents, nudge, rules, breachOf,
+  org, agents: views, ledger, incidentAgg, nudge, rules, breachOf,
   use(patch: Record<string, unknown> = {}): void {
     useConsole.setState({
       status: "ready", view: { role: "mgr", who: "demo:mgr" }, viewerName: "Sample, Morgan", leads, org, people: peopleDirectory({ org, agents, people }), t: T, mode: "live", feed: "sim",
-      realNames: false, genesysOrg: null, floor: null, orgs: [], canPrivateFloors: false, staleFor: 0, agentsLoading: false, replay: null, rules, agents: views, incidents, ledger, toasts: [], nudge: null, ...patch,
+      realNames: false, genesysOrg: null, floor: null, orgs: [], canPrivateFloors: false, staleFor: 0, agentsLoading: false, replay: null, rules, agents: views, incidentAgg, ledger, toasts: [], nudge: null, ...patch,
     });
   },
 };

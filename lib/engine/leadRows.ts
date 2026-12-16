@@ -1,4 +1,5 @@
-import type { AgentLeads, Incident } from "@/lib/types";
+import type { AgentLeads } from "@/lib/types";
+import type { IncidentAgg } from "@/lib/incidentAgg";
 import type { LedgerAgg } from "@/lib/ledgerAgg";
 import { NO_LEADER } from "./format";
 
@@ -37,7 +38,7 @@ export function leadRows(
   leadOf: (uid: string) => AgentLeads | undefined,
   queuesOf: (uid: string) => string[],
   callouts: Pick<LedgerAgg, "agentId" | "stages" | "rules">[],
-  incidents: Pick<Incident, "agentId" | "status">[],
+  incidents: Pick<IncidentAgg, "agentId" | "open">[],
   queue = "",
 ): LeadRow[] {
   const rows = new Map<string, LeadRow & { rules: Map<string, number>; qs: Set<string> }>();
@@ -60,7 +61,7 @@ export function leadRows(
   }
   for (const i of incidents) {
     const r = rows.get(tlOf.get(i.agentId) ?? "");
-    if (r && i.status !== "Closed") r.ir++;
+    if (r) r.ir += i.open;
   }
   return [...rows.values()]
     .map(({ rules, qs, ...r }) => {

@@ -367,6 +367,7 @@ All routes are under `/api`. Errors are `{ "error": string }`. Every route excep
 | `POST /instances/:n/ack` | Console roles in span; an agent for their own | | `{ instance }`. 404 if outside the span. |
 | `POST /instances/ack-all` | developer (`rtmdevs`) | | `{ count }`. No button calls it until the Developer area is built (backlog item 39); Admins lost it on 16 Dec 2026. |
 | `POST /instances/:n/comment` | the agent it belongs to | `{ text, ack? }`, text 1–140 chars | `{ instance }` |
+| `GET /incidents` | Dashboards tab | `?page=&size=&q=&queue=` | One page of the investigation register in the caller's span, newest first: `{ rows, matching, total, slice }`. `size` is 25, 50 or 100. 403 without the tab. |
 | `POST /incidents/:inc` | `invAct`, in span | `{ action: "start" }`, `{ action: "reopen" }` (back to Open), `{ action: "record", disposition }` or `{ action: "close" }` | `{ incident }`. 409 wrong status, or closing with no disposition or with "Pending Investigation" recorded. |
 | `GET /export/ledger` | `export` | | `RTM_instance_ledger.csv` |
 | `GET /export/incidents` | `export` | | `RTM_investigation_register.csv` |
@@ -392,7 +393,7 @@ Instances outside the caller's span return 404, not 403, so their existence is n
 `GET /api/stream` sends `data: <json>\n\n` frames. Types are `InitMsg` and `TickMsg` in `lib/types.ts`.
 
 - The first frame is `type: "init"`: the viewer, the teams in span, the whole scoped ledger, and (View as only) the people directory for the selector.
-- Then one `type: "tick"` per engine second, plus one immediately after any mutation. Each carries the clock, feed status, queue, rules, all agents in span, all incidents in span, **only the ledger rows that changed** (matched by `n`), and any toasts and nudges for this viewer.
+- Then one `type: "tick"` per engine second, plus one immediately after any mutation. Each carries the clock, feed status, queue, rules, all agents in span, **each agent's incident counts when they changed** (the incidents themselves come from `GET /incidents`), **only the ledger rows that changed** (matched by `n`), and any toasts and nudges for this viewer.
 - A dropped connection reconnects by itself and gets a fresh `init`.
 - The client must reconnect after the role, person or replay state changes; `lib/client/api.ts` does this.
 - Toasts for call-outs go only to leaders with that call-out in span. A nudge goes only to the agent it is about: leaders never see one, and none are sent during a replay.

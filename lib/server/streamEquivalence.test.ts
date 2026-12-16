@@ -3,6 +3,7 @@ import { type ConsoleData, emptyData, mergeMsg } from "@/lib/client/merge";
 import type { Batch, Runtime } from "./runtime";
 import { type Sent, type Since, newSent, sinceNow, tickMsg } from "./snapshot";
 import { simFloor, viewsOf } from "./streamHarness";
+import { incidentTotals } from "@/lib/incidentAgg";
 import type { StreamMsg, TickMsg, View } from "@/lib/types";
 
 /** The message as the browser gets it: encoded and decoded, so the console never shares objects with the engine. */
@@ -16,7 +17,7 @@ interface Conn { view: View; sent: Sent; since: Since; data: ConsoleData }
 function shown(d: ConsoleData) {
   return {
     agents: [...d.agents].sort((a, b) => a.id - b.id),
-    ledger: d.ledger, incidents: d.incidents, org: d.org, members: d.members, leads: d.leads, unsupervised: d.unsupervised, severalLobs: d.severalLobs,
+    ledger: d.ledger, incidentAgg: d.incidentAgg, org: d.org, members: d.members, leads: d.leads, unsupervised: d.unsupervised, severalLobs: d.severalLobs,
     // Roles without the Console tab are sent none, so they end with none.
     queues: d.queues ?? {},
   };
@@ -49,7 +50,7 @@ function playAndCompare(midway?: (rt: Runtime) => void) {
       const msg = tickMsg(rt, c.view, c.since, last, c.sent);
       if (msg.ledger.length) deltas.ledger++;
       if (msg.agentsChanged) deltas.agentsChanged++;
-      if (msg.incidentsChanged) deltas.incidents++;
+      if (msg.incidentAggChanged) deltas.incidents++;
       c.data = mergeMsg(c.data, wire(msg));
       c.since = sinceNow(rt);
     }
@@ -65,7 +66,7 @@ function playAndCompare(midway?: (rt: Runtime) => void) {
   // The floor is not empty: the comparisons above are of something.
   const admin = conns.find(c => c.view.role === "admin")!;
   expect(admin.data.ledger.length).toBe(S.ledger.length);
-  expect(admin.data.incidents.length).toBe(S.incidents.length);
+  expect(incidentTotals(admin.data.incidentAgg).total).toBe(S.incidents.length);
   expect(Object.keys(admin.data.members).length).toBeGreaterThan(0);
   return { rt, conns };
 }

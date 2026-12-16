@@ -1,5 +1,6 @@
 import type { QueueMapRow } from "@/lib/import/queueMap";
 import type { OrgId } from "@/lib/orgs";
+import type { IncidentAgg } from "@/lib/incidentAgg";
 import type { LedgerAgg } from "@/lib/ledgerAgg";
 export type AgentState = "oncall" | "avail" | "acw" | "auxb" | "auxp" | "outb" | "off";
 export type Role = "admin" | "senior" | "mgr" | "tl" | "agent";
@@ -231,10 +232,13 @@ export interface TickMsg {
   agents?: AgentView[];
   /** Otherwise only the agents that changed since the last tick, matched by `id`. */
   agentsChanged?: AgentView[];
-  /** Every incident in the viewer's span, newest first: on a snapshot, or when one left the span or an older one joined it. */
-  incidents?: Incident[];
-  /** Otherwise only the incidents that changed or are new (newest first), matched by `inc`; the browser merges them into the ones it has. */
-  incidentsChanged?: Incident[];
+  /**
+   * Each agent's incident counts in the span, in place of what the browser had: on a snapshot, or when an agent left
+   * the span. The incidents themselves are read a page at a time (GET /api/incidents).
+   */
+  incidentAgg?: IncidentAgg[];
+  /** Otherwise only the agents whose incidents changed, matched by `agentId`. */
+  incidentAggChanged?: IncidentAgg[];
   /** The scoped team/org model, when changed. The Gencloud feed loads the roster after clients have connected, so it can arrive on any tick. */
   org?: Team[];
   /**

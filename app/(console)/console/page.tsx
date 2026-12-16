@@ -246,7 +246,7 @@ function TriggerFeed() {
 export default function ConsolePage() {
   const kpis = useKpis();
   const perms = usePerms();
-  const incidents = useConsole(s => s.incidents);
+  const incidentAgg = useConsole(s => s.incidentAgg);
   const agents = useConsole(s => s.agents);
   const leads = useConsole(s => s.leads);
   return (
@@ -254,7 +254,7 @@ export default function ConsolePage() {
       <div className="grid grid-cols-[repeat(auto-fit,minmax(150px,1fr))] gap-4">
         {kpis.map(k => <KpiTile key={k.label} kpi={k} />)}
       </div>
-      {perms?.ir && incidents.length > 0 && <IncidentTiles incidents={incidents} agents={agents} leads={leads} />}
+      {perms?.ir && incidentAgg.length > 0 && <IncidentTiles incidents={incidentAgg} agents={agents} leads={leads} />}
       <div className="flex flex-wrap items-start gap-6">
         <AgentGrid />
         <TriggerFeed />

@@ -7,21 +7,23 @@ import { type LeadRow, agentQueues, leadRows } from "@/lib/engine/leadRows";
 import { DISPOSITIONS, PENDING_DISPOSITION, canClose, ownerLabel } from "@/lib/engine/rules";
 import { api, attempt, download } from "@/lib/client/api";
 import { useMorph, usePerms } from "@/lib/client/hooks";
+import { useServerPage } from "@/lib/client/useServerPage";
+import { incidentTotals } from "@/lib/incidentAgg";
 import { type StageBar, agentBars, ledgerTotals, ruleBars } from "@/lib/ledgerAgg";
 import { useConsole } from "@/lib/client/store";
 import { INC, STAGE } from "@/lib/ui/palette";
-import type { Incident } from "@/lib/types";
+import type { Incident, InvAction } from "@/lib/types";
 import { CsvImportDialog } from "@/components/chrome/CsvImportDialog";
 import { IncidentNotesDialog, type NotesMode } from "@/components/chrome/IncidentNotesDialog";
 import { PurpleButton } from "@/components/ui/buttons";
 import { type Column, DataTable } from "@/components/ui/DataTable";
-import { Pager, usePaged } from "@/components/ui/Pager";
+import { Pager } from "@/components/ui/Pager";
 import { MorphText } from "@/components/ui/MorphText";
 import { type Kpi, KpiTile, PageTitle, StatusPill } from "@/components/ui/primitives";
 import { queueFilterOptions } from "@/lib/client/queueOptions";
 import { MultiSelect } from "@/components/ui/MultiSelect";
 import { SearchBox } from "@/components/ui/SearchBox";
-import { incidentMatches, withFilter } from "@/lib/listFilters";
+import { withFilter } from "@/lib/listFilters";
 import { Select } from "@/components/ui/Select";
 
 /** `key` tells bars apart (an agent's uid); `label` is shown. */
@@ -78,7 +80,7 @@ function BarChart({ title, sub, bars, note, people }: { title: string; sub: stri
  * "Close incident" unlocks once a final one is recorded (not "Pending Investigation") and asks for the closing note;
  * "None" sends the incident back to Open. Notes are kept while it is investigated; anyone who sees the incident can read them.
  */
-function IncidentAction({ incident: i, canAct }: { incident: Incident; canAct: boolean }) {
+function IncidentAction({ incident: i, canAct, onChanged }: { incident: Incident; canAct: boolean; onChanged: (i: Incident) => void }) {
   const toast = useConsole(s => s.toast);
   const [editing, setEditing] = useState(false);
   const [dialog, setDialog] = useState<NotesMode | null>(null);
@@ -86,12 +88,18 @@ function IncidentAction({ incident: i, canAct }: { incident: Incident; canAct: b
   const box = useRef<HTMLDivElement>(null);
   useMorph(box);
   const note = i.status === "Closed" ? `Closed ${clock(i.closedT ?? 0)}` : !canAct ? "Read-only in this view" : "";
-  const pick = (v: string) => { setEditing(false); void attempt(v === REOPEN ? api.incident(i.inc, "reopen") : api.incident(i.inc, "record", v)); };
+  /** Take a step and show the incident as it came back at once, without waiting for the page to be read again. */
+  const act = async (action: InvAction, value?: string) => {
+    const res = await attempt(api.incident(i.inc, action, value));
+    if (res) onChanged(res.incident);
+    return res;
+  };
+  const pick = (v: string) => { setEditing(false); void (v === REOPEN ? act("reopen") : act("record", v)); };
   const closable = canClose(i.disposition);
   const closeHint = closable ? undefined : i.disposition === PENDING_DISPOSITION ? "Change the disposition from Pending Investigation first" : "Record a disposition first";
   const save = async (text: string) => {
-    if (dialog === "notes") return !!(await attempt(api.incident(i.inc, "note", text)));
-    const res = await attempt(api.incident(i.inc, "close", text));
+    if (dialog === "notes") return !!(await act("note", text));
+    const res = await act("close", text);
     if (res) toast("info", `${res.incident.inc} closed`, `${res.incident.agent} · ${res.incident.rule} · ${res.incident.disposition}`);
     return !!res;
   };
@@ -102,7 +110,7 @@ function IncidentAction({ incident: i, canAct }: { incident: Incident; canAct: b
   // widening the table (the Team column would otherwise take the room and squeeze this cell).
   return (
     <div ref={box} className="flex flex-wrap items-center gap-2 min-[1360px]:w-max min-[1360px]:flex-nowrap">
-      {canAct && i.status === "Open" && <PurpleButton compact onClick={() => void attempt(api.incident(i.inc, "start"))}>Start investigation</PurpleButton>}
+      {canAct && i.status === "Open" && <PurpleButton compact onClick={() => void act("start")}>Start investigation</PurpleButton>}
       {investigating && (
         <>
           <div className="w-[212px] shrink-0">
@@ -152,7 +160,7 @@ const LEAD_COLUMNS: Column<LeadRow>[] = [
 export default function DashboardsPage() {
   const perms = usePerms();
   const ledgerAgg = useConsole(s => s.ledgerAgg);
-  const incidents = useConsole(s => s.incidents);
+  const incidentAgg = useConsole(s => s.incidentAgg);
   const leads = useConsole(s => s.leads);
   const agents = useConsole(s => s.agents);
   const members = useConsole(s => s.members);
@@ -165,15 +173,17 @@ export default function DashboardsPage() {
   const [csvOpen, setCsvOpen] = useState(false);
   const canAct = !!perms?.invAct;
 
-  const openInv = incidents.filter(i => i.status !== "Closed").length;
+  const { total: allInv, open: openInv } = useMemo(() => incidentTotals(incidentAgg), [incidentAgg]);
   const [incQuery, setIncQuery] = useState("");
   const [incQueues, setIncQueues] = useState<string[]>([]);
   const queueMap = useConsole(s => s.queueMap);
-  const incQueueOptions = useMemo(() => queueFilterOptions(incidents.map(i => i.team), queueMap), [incidents, queueMap]);
+  const incQueueOptions = useMemo(() => queueFilterOptions(incidentAgg.flatMap(a => Object.entries(a.teams)), queueMap), [incidentAgg, queueMap]);
   const incSearch = useDeferredValue(incQuery);
-  const shownIncidents = useMemo(() => incidents.filter(incidentMatches({ q: incSearch, queues: incQueues })), [incidents, incQueues, incSearch]);
+  const incFilter = useMemo(() => ({ q: incSearch.trim(), queues: incQueues }), [incSearch, incQueues]);
   const incFiltering = !!(incQueues.length || incQuery.trim());
-  const { rows: incidentPage, pager: incidentPager } = usePaged(shownIncidents, 25, `${incQueues.join(",")}|${incSearch.trim()}`);
+  // The rows come from the server a page at a time, and are read again when an incident in the span changes.
+  const { page: incidentPage, pager: incidentPager, patch: patchIncidents } = useServerPage(api.incidentPage, incFilter, incidentAgg, 25);
+  const matching = incidentPage?.matching ?? 0;
   const kpis = useMemo<Kpi[]>(() => {
     const { total, byStage, avgResponse } = ledgerTotals(ledgerAgg);
     return [
@@ -181,10 +191,10 @@ export default function DashboardsPage() {
       { label: "Nudges", value: byStage.nudge, sub: "Agent self-corrections", level: "ok" },
       { label: "Leader alerts", value: byStage.lead, sub: "Needed intervention", level: byStage.lead > 8 ? "warn" : "ok" },
       { label: "Ops escalations", value: byStage.ops, sub: "3× rule", level: byStage.ops > 0 ? "esc" : "ok" },
-      { label: "Open investigations", value: openInv, sub: `${incidents.length} incidents in span`, level: openInv > 0 ? "crit" : "ok" },
+      { label: "Open investigations", value: openInv, sub: `${allInv} incidents in span`, level: openInv > 0 ? "crit" : "ok" },
       { label: "Avg leader response", value: avgResponse, sub: "Time to acknowledge", level: "ok" },
     ];
-  }, [ledgerAgg, incidents, openInv]);
+  }, [ledgerAgg, allInv, openInv]);
   const byRule = useMemo(() => ruleBars(ledgerAgg), [ledgerAgg]);
   const byAgent = useMemo(() => agentBars(ledgerAgg, 8), [ledgerAgg]);
 
@@ -226,7 +236,7 @@ export default function DashboardsPage() {
       ),
     },
     { key: "disp", header: "Disposition", thClass: "min-w-[120px]", tdClass: "text-muted", cell: i => <MorphText>{i.disposition || "—"}</MorphText> },
-    { key: "action", header: "Action", cell: i => <IncidentAction incident={i} canAct={canAct} /> },
+    { key: "action", header: "Action", cell: i => <IncidentAction incident={i} canAct={canAct} onChanged={next => patchIncidents(rows => rows.map(r => (r.inc === next.inc ? next : r)))} /> },
   ];
 
   const queuesByAgent = useMemo(() => agentQueues(agents, members), [agents, members]);
@@ -235,8 +245,8 @@ export default function DashboardsPage() {
   // A queue that has left the viewer's span (a new roster, another "View as") stops filtering.
   const queue = queueNames.includes(queuePick) ? queuePick : "";
   const leadTable = useMemo(
-    () => leadRows(agents, uid => leads[uid], uid => queuesByAgent.get(uid) ?? [], ledgerAgg, incidents, queue),
-    [agents, leads, queuesByAgent, ledgerAgg, incidents, queue],
+    () => leadRows(agents, uid => leads[uid], uid => queuesByAgent.get(uid) ?? [], ledgerAgg, incidentAgg, queue),
+    [agents, leads, queuesByAgent, ledgerAgg, incidentAgg, queue],
   );
 
   return (
@@ -259,7 +269,7 @@ export default function DashboardsPage() {
       <div className="panel">
         <div className="flex min-h-[38px] flex-wrap items-center gap-3 border-b border-pale-purple px-5 py-3.5">
           <h2 className="panel-title">Repeat offenders · investigation register</h2>
-          <span className="panel-sub">{openInv} open · {incidents.length - openInv} closed · your span{incFiltering ? ` · ${shownIncidents.length} shown` : ""}</span>
+          <span className="panel-sub">{openInv} open · {allInv - openInv} closed · your span{incFiltering ? ` · ${matching} shown` : ""}</span>
           <div className="flex-1" />
           {incQueueOptions.length > 1 && (
             <MultiSelect
@@ -270,7 +280,7 @@ export default function DashboardsPage() {
           <SearchBox value={incQuery} onChange={setIncQuery} aria-label="Search the investigation register by agent" placeholder="Search name or ID" className="w-full sm:w-[260px]" height="h-[38px]" />
           {perms?.export && (
             <PurpleButton variant="outline" onClick={() => download(withFilter("/api/export/incidents", { q: incQuery, queues: incQueues }))}>
-              {incFiltering ? `Export ${shownIncidents.length} filtered` : "Export incidents CSV"}
+              {incFiltering ? `Export ${matching} filtered` : "Export incidents CSV"}
             </PurpleButton>
           )}
           {perms?.mapping && unsupervised > 0 && (
@@ -286,11 +296,11 @@ export default function DashboardsPage() {
         </div>
         <div className="overflow-x-auto rounded-b-[20px]">
           <DataTable
-            columns={incidentColumns} rows={incidentPage} rowKey={i => i.inc}
-            empty={incFiltering ? "No incidents match the search and queue filter." : "No agents currently meet the investigation threshold (3 instances of the same rule in one shift)."}
+            columns={incidentColumns} rows={incidentPage?.rows ?? []} rowKey={i => i.inc}
+            empty={!incidentPage ? "Loading incidents…" : incFiltering ? "No incidents match the search and queue filter." : "No agents currently meet the investigation threshold (3 instances of the same rule in one shift)."}
           />
         </div>
-        <Pager {...incidentPager} noun="incidents" className="justify-end border-t border-pale-purple px-5 py-2.5" />
+        {incidentPager && <Pager {...incidentPager} noun="incidents" className="justify-end border-t border-pale-purple px-5 py-2.5" />}
       </div>
 
       <div className="panel overflow-hidden">

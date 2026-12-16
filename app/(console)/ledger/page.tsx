@@ -2,9 +2,9 @@
 
 import { useDeferredValue, useMemo, useState } from "react";
 import { clock, splitAgent } from "@/lib/engine/format";
-import { download } from "@/lib/client/api";
+import { api, download } from "@/lib/client/api";
 import { usePerms } from "@/lib/client/hooks";
-import { useLedgerPage } from "@/lib/client/useLedgerPage";
+import { useServerPage } from "@/lib/client/useServerPage";
 import { ledgerTotals } from "@/lib/ledgerAgg";
 import { useConsole } from "@/lib/client/store";
 import { STAGE, STAGE_ORDER } from "@/lib/ui/palette";
@@ -82,13 +82,13 @@ export default function LedgerPage() {
   const [query, setQuery] = useState("");
   const [queues, setQueues] = useState<string[]>([]);
   const queueMap = useConsole(s => s.queueMap);
-  const queueOptions = useMemo(() => queueFilterOptions(ledgerAgg.map(a => a.team), queueMap), [ledgerAgg, queueMap]);
+  const queueOptions = useMemo(() => queueFilterOptions(ledgerAgg.map(a => [a.team, 1]), queueMap), [ledgerAgg, queueMap]);
 
   // The box shows every key at once; the rows follow a moment later, so typing does not send a request per key.
   const search = useDeferredValue(query);
   const filter = useMemo(() => ({ q: search.trim(), queues, stage }), [search, queues, stage]);
   // The rows come from the server a page at a time, and are read again when the ledger changes.
-  const { page, pager } = useLedgerPage(filter, ledgerAgg);
+  const { page, pager } = useServerPage(api.ledgerPage, filter, ledgerAgg, 50);
   const rows = page?.rows ?? [];
   const filtering = !!(stage || queues.length || query.trim());
   const { kpis, byStage, total } = useMemo(() => {

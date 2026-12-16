@@ -3,7 +3,7 @@ import type { QueueMapRow } from "@/lib/import/queueMap";
 import { queueKey, rollUp } from "@/lib/queueStats";
 import type { FeedHandlers } from "@/lib/feed/FeedSource";
 import { DISPOSITIONS, NOTE_MAX, ONCE_PER_SHIFT, canClose, ROUTE_IDS, defaultRules, evaluateAgents, ruleApplies, ruleOf, thrOf } from "./rules";
-import { type EngineHooks, type EngineState, type IncidentCounter, fire as fireRule, incidentCounter } from "./escalation";
+import { type EngineHooks, type EngineState, type IncidentCounter, fire as fireRule, incidentCounter, touchIncidents } from "./escalation";
 import { scopeLedger } from "./scope";
 import { type OverridePatch, overrideAt, patchOverride, placeAgents, placeKey, queueKeysUnder, ruleFor } from "./overrides";
 import { type AckVia, type Recorder, type SavedFloor, firedKeys, readFiredKeys } from "./record";
@@ -58,7 +58,7 @@ export type Engine = ReturnType<typeof createEngine>;
 export function createEngine(hooks: EngineHooks = {}, opts: EngineOptions = {}) {
   const S: EngineState = {
     t: 0, agentT: 0, mode: "live", replay: null, org: [], agents: [], rules: opts.rules ?? defaultRules(),
-    ledger: [], incidents: [], seq: 0, staleFor: 0, agentsLoading: false, quiet: false, queue: null, queues: {}, members: {}, people: {}, rosterRev: 0, floorFired: {}, groupFired: {}, severalLobs: [], rev: 0, ledgerEpoch: 0,
+    ledger: [], incidents: [], seq: 0, staleFor: 0, agentsLoading: false, quiet: false, queue: null, queues: {}, members: {}, people: {}, rosterRev: 0, floorFired: {}, groupFired: {}, severalLobs: [], rev: 0, ledgerEpoch: 0, incidentRev: 0, incidentRevs: {},
   };
   /** The mapping and roster the agents were last placed from, and each override's queues under that mapping. */
   let placed = { mapRev: -1, rosterRev: -1 };
@@ -269,7 +269,8 @@ export function createEngine(hooks: EngineHooks = {}, opts: EngineOptions = {}) 
     S, ingest, tick, thr,
     /** Clear the shift (ledger, incidents, strikes) and set the clock. Rule configuration is kept. */
     reset(o: { t: number; mode?: "live" | "replay"; replay?: ReplayMeta | null }) {
-      Object.assign(S, { t: o.t, mode: o.mode ?? "live", replay: o.replay ?? null, org: [], agents: [], ledger: [], incidents: [], seq: 0, staleFor: 0, agentsLoading: false, queue: null, queues: {}, members: {}, people: {}, floorFired: {}, groupFired: {}, severalLobs: [] });
+      Object.assign(S, { t: o.t, mode: o.mode ?? "live", replay: o.replay ?? null, org: [], agents: [], ledger: [], incidents: [], seq: 0, staleFor: 0, agentsLoading: false, queue: null, queues: {}, members: {}, people: {}, floorFired: {}, groupFired: {}, severalLobs: [], incidentRevs: {} });
+      S.incidentRev++;
       placed = { mapRev: -1, rosterRev: -1 };
       S.rev++;
       // The roster and ledger were emptied: open streams must resend teams, agents, queues and call-outs.
@@ -289,6 +290,7 @@ export function createEngine(hooks: EngineHooks = {}, opts: EngineOptions = {}) 
       S.ledger = saved.ledger.map(r => ({ ...r, rev: ++S.rev }));
       S.ledgerEpoch++;
       S.incidents = saved.incidents.map(i => ({ ...i }));
+      S.incidentRev++; S.incidentRevs = {};
       // A loop, not Math.max(...ledger): a long ledger passes V8's argument limit and throws RangeError.
       for (const r of S.ledger) if (r.n > S.seq) S.seq = r.n;
       if (saved.date !== today) return;
@@ -374,7 +376,7 @@ export function createEngine(hooks: EngineHooks = {}, opts: EngineOptions = {}) 
       else if (action === "record") { if (value && DISPOSITIONS.includes(value)) i.disposition = value; }
       else if (action === "note") { if (text) i.comments = text; else delete i.comments; }
       else if (action === "close" && canClose(i.disposition)) { i.status = "Closed"; i.closedT = S.t; if (text) i.resolution = text; }
-      if (incidentKey(i) !== was) opts.record?.incidentMoved(i, action, by);
+      if (incidentKey(i) !== was) { touchIncidents(S, i.agentId); opts.record?.incidentMoved(i, action, by); }
       return i;
     },
     setThr(id: RuleId, v: unknown) { const r = rule(id); r.thr = Math.max(1, parseInt(String(v), 10) || r.thr); },

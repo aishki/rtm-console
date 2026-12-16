@@ -3,6 +3,7 @@
 import { type RefObject, useLayoutEffect, useMemo, useRef } from "react";
 import type { Perms } from "@/lib/types";
 import { PERMS } from "@/lib/engine/scope";
+import { incidentTotals } from "@/lib/incidentAgg";
 import { useConsole } from "./store";
 
 /**
@@ -17,11 +18,11 @@ export function usePerms(): Perms | null {
 
 export function useOpenCounts(): { openInstances: number; openInvestigations: number } {
   const ledgerAgg = useConsole(s => s.ledgerAgg);
-  const incidents = useConsole(s => s.incidents);
+  const incidentAgg = useConsole(s => s.incidentAgg);
   return useMemo(() => ({
     openInstances: ledgerAgg.reduce((n, a) => n + a.open, 0),
-    openInvestigations: incidents.filter(i => i.status !== "Closed").length,
-  }), [ledgerAgg, incidents]);
+    openInvestigations: incidentTotals(incidentAgg).open,
+  }), [ledgerAgg, incidentAgg]);
 }
 
 const EASE_IN_OUT = "cubic-bezier(0.65, 0, 0.35, 1)";

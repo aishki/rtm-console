@@ -461,7 +461,7 @@ A panel listing the agents who have incident reports, one tile each, with the co
 - A tile with an open incident is ringed red on the error fill; one whose incidents are all closed is grey and dimmed.
 - Show it to managers on the Console, under the agent grid. Leave it out when there are no incidents.
 `, `
-mount(h(R.IncidentTiles, { incidents: R.demo.incidents, agents: R.demo.agents, org: R.demo.org }));`);
+mount(h(R.IncidentTiles, { incidents: R.demo.incidentAgg, agents: R.demo.agents, org: R.demo.org }));`);
 
 card("Navbar", "Chrome", 150, "components/chrome/Navbar.tsx", 0, `
 The white top bar: the Carelon logo, the product name, the tabs the viewer's role may open, with count badges, and the viewer's initials, name and role.
@@ -520,7 +520,7 @@ The page frame for every console screen: the sticky header (Navbar and ContextBa
 R.demo.use();
 mount(h(R.ConsoleShell, null,
   h(R.PageTitle, { eyebrow: 'Detect', title: 'Live floor' }),
-  h(R.IncidentTiles, { incidents: R.demo.incidents, agents: R.demo.agents, org: R.demo.org })));`);
+  h(R.IncidentTiles, { incidents: R.demo.incidentAgg, agents: R.demo.agents, org: R.demo.org })));`);
 
 card("CarelonLogo", "Brand", 120, "components/ui/LogoLockup.tsx", 0, `
 The Carelon Global Solutions wordmark, padded on all four sides by the width of its own icon so nothing crowds it.
