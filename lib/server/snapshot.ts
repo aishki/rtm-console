@@ -242,17 +242,26 @@ export function floorInfo(floor: FloorChoice, orgs: OrgRole[], dev: boolean, con
   return { floor, orgs: orgs.map(({ org, role }) => ({ org, role, connected: connected.includes(org) })), canPrivateFloors: dev };
 }
 
+/**
+ * What only the first message carries: who the person is, what they view, and their floors. Ticks never update it, so
+ * an open stream is ended when it differs at a re-check.
+ */
+export function initFixed(rt: Runtime, view: View, me: Me, floor: FloorInfo): Omit<InitMsg, Exclude<keyof TickMsg, "type">> {
+  const viewAs = canViewAs(me);
+  const cue = canCue(rt, PERMS[view.role], viewAs);
+  return {
+    type: "init", view, ...initIdentity(rt.engine.S, me, viewAs),
+    feed: rt.feed.kind, realNames: usesRealNames(rt), genesysOrg: rt.genesysOrg ?? null, ...floor,
+    cueAgent: cue ? cueAgentName(rt) : null, canCue: cue,
+  };
+}
+
 /** The first message on a connection. `sent` starts recording what the connection has from here. */
 export function initMsg(rt: Runtime, view: View, me: Me, floor: FloorInfo, sent?: Sent): InitMsg {
-  const S = rt.engine.S;
-  const viewAs = canViewAs(me);
   // A nudge that arrived while the agent's console was closed (they may have come from the desktop alert).
   const waiting = view.role === "agent" && view.who ? rt.pendingNudge(view.who) : null;
   return {
     ...tickMsg(rt, view, null, { toasts: [], nudges: waiting ? [waiting] : [] }, sent),
-    type: "init", view, ...initIdentity(S, me, viewAs),
-    feed: rt.feed.kind, realNames: usesRealNames(rt), genesysOrg: rt.genesysOrg ?? null, ...floor,
-    cueAgent: canCue(rt, PERMS[view.role], viewAs) ? cueAgentName(rt) : null,
-    canCue: canCue(rt, PERMS[view.role], viewAs),
+    ...initFixed(rt, view, me, floor),
   };
 }

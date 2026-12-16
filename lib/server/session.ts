@@ -29,6 +29,9 @@ export const isRole = (x: unknown): x is Role => typeof x === "string" && x in R
  */
 export interface Session extends Resolved { sid: string }
 
+/** The request's cookies. A stream keeps the ones it was opened with, to re-check its session later. */
+export interface Cookies { get(name: string): { value: string } | undefined; delete(name: string): unknown }
+
 function parseView(raw: string | undefined): View | null {
   if (!raw) return null;
   const [role, who] = raw.split(":");
@@ -38,9 +41,10 @@ function parseView(raw: string | undefined): View | null {
 /**
  * The caller: a Session, Denied when signed in but on no org's floor (or none is loaded yet), or null when nobody is signed in
  * (no cookie, an unknown or expired session, or one that CGSAuth has just ended). Only usable in route handlers.
+ * `kept`: cookies read earlier, for a check made after the request was answered.
  */
-export async function readSession(): Promise<Session | Denied | null> {
-  const jar = await cookies();
+export async function readSession(kept?: Cookies): Promise<Session | Denied | null> {
+  const jar: Cookies = kept ?? await cookies();
   const value = jar.get(SESSION_COOKIE)?.value;
   if (!looksLikeSession(value)) return null;
   const sid = hashSession(value);
