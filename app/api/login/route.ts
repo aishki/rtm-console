@@ -4,6 +4,7 @@ import { env } from "@/lib/env";
 import { SESSION_COOKIE, SESSION_MAX_AGE, sessionCookieOptions } from "@/lib/server/auth/cookie";
 import { clientIp } from "@/lib/server/auth/limits";
 import { signIn } from "@/lib/server/auth/login";
+import { endBrowserSession } from "@/lib/server/endSession";
 import { deny, readJson } from "@/lib/server/guard";
 import { orgFloors } from "@/lib/server/runtime";
 import { VIEW_COOKIE, accessLists } from "@/lib/server/session";
@@ -19,6 +20,8 @@ export async function POST(req: Request) {
   );
   if (r.status !== 200) return deny(r.status, r.error);
   const jar = await cookies();
+  // Someone was still signed in on this browser: their session ends here, so no tab keeps showing their floor.
+  await endBrowserSession(jar);
   jar.set(SESSION_COOKIE, r.cookie, { ...sessionCookieOptions(env().APP_ENV, req), maxAge: SESSION_MAX_AGE });
   // A shared floor PC: the next person never inherits the last one's "View as".
   jar.delete(VIEW_COOKIE);
