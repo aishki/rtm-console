@@ -5,7 +5,7 @@ import { type LedgerAgg, aggKey, buildAggs } from "@/lib/ledgerAgg";
 
 /** Work every stream needs the same answer to, done once per tick (keyed by the batch, so it cannot outlive it). */
 interface Shared {
-  changed: Map<number, Instance[]>; incidents?: string;
+  changed: Map<number, Instance[]>; incidents?: string; incidentText?: Map<Incident, string>;
   byUid?: Map<string, Agent>; incidentsBy?: Map<string, Incident[]>; ledgerBy: Map<number, Map<string, Instance[]>>;
 }
 const shared = new WeakMap<Batch, Shared>();
@@ -31,6 +31,14 @@ export function changedSince(S: EngineState, b: Batch, rev: number): Instance[] 
 export function incidentsPrint(S: EngineState, b: Batch): string {
   const s = sharedOf(b);
   return (s.incidents ??= JSON.stringify(S.incidents));
+}
+
+/** One incident as JSON, once per batch: each stream compares it with what it last sent. */
+export function incidentText(b: Batch, i: Incident): string {
+  const texts = (sharedOf(b).incidentText ??= new Map());
+  let text = texts.get(i);
+  if (text === undefined) texts.set(i, (text = JSON.stringify(i)));
+  return text;
 }
 
 /** Every agent on the floor by uid, once per batch: an agent's stream reads its own row instead of filtering the floor. */

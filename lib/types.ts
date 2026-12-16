@@ -231,8 +231,10 @@ export interface TickMsg {
   agents?: AgentView[];
   /** Otherwise only the agents that changed since the last tick, matched by `id`. */
   agentsChanged?: AgentView[];
-  /** When changed. */
+  /** Every incident in the viewer's span, newest first: on a snapshot, or when one left the span or an older one joined it. */
   incidents?: Incident[];
+  /** Otherwise only the incidents that changed or are new (newest first), matched by `inc`; the browser merges them into the ones it has. */
+  incidentsChanged?: Incident[];
   /** The scoped team/org model, when changed. The Gencloud feed loads the roster after clients have connected, so it can arrive on any tick. */
   org?: Team[];
   /**

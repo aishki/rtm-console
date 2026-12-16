@@ -318,14 +318,55 @@ describe("tickMsg ledger and incidents across ticks", () => {
     engine.ingest.onAgentState({ uid: "u-amara", state: "acw" });
     for (let k = 0; k < 3; k++) { for (let i = 0; i < 125; i++) step(); engine.ingest.onAgentState({ uid: "u-amara", state: "avail" }); step(); engine.ingest.onAgentState({ uid: "u-amara", state: "acw" }); }
     expect(engine.S.incidents).toHaveLength(1);
-    expect(step().every(m => m.incidents === undefined)).toBe(true);
+    expect(step().every(m => m.incidents === undefined && m.incidentsChanged === undefined)).toBe(true);
     const count = engine.S.incidents.length;
     engine.invAction(engine.S.incidents[0].inc, "start", undefined, { role: "admin", who: null });
     expect(engine.S.incidents).toHaveLength(count);
     const [tl, amara, bea] = step();
-    expect(tl.incidents![0].status).toBe("Investigating");
-    expect(amara.incidents![0].status).toBe("Investigating");
-    expect(bea.incidents).toBeUndefined();
+    expect(tl.incidentsChanged![0].status).toBe("Investigating");
+    expect(amara.incidentsChanged![0].status).toBe("Investigating");
+    expect(bea.incidentsChanged).toBeUndefined();
+    expect([tl, amara, bea].every(m => m.incidents === undefined)).toBe(true);
+  });
+
+  describe("with a long list of unfinished incidents", () => {
+    const admin: View = { role: "admin", who: null };
+    const incident = (n: number) => ({ inc: `INC-2026-${n}`, t: n, agent: "Amara", agentId: "u-amara", team: "T", rule: "Extended ACW", ruleId: "acw", instances: 3, status: "Open", disposition: "", closedT: null }) as unknown as Runtime["engine"]["S"]["incidents"][number];
+    function open() {
+      const s = setup();
+      const { S } = s.engine;
+      S.incidents = Array.from({ length: 5000 }, (_, i) => incident(5000 - i));
+      const sent = newSent();
+      let data = mergeMsg(emptyData(), tickMsg(s.rt, admin, null, { toasts: [], nudges: [] }, sent));
+      const next = () => {
+        const m = tickMsg(s.rt, admin, s.now(), { toasts: [], nudges: [] }, sent);
+        data = mergeMsg(data, JSON.parse(JSON.stringify(m)));
+        expect(data.incidents).toEqual(S.incidents);
+        return m;
+      };
+      next();
+      return { S, next };
+    }
+
+    it("a change and a new one send only those two, not the list", () => {
+      const { S, next } = open();
+      S.incidents[4000].status = "Investigating";
+      S.incidents.unshift(incident(5001));
+      const m = next();
+      expect(m.incidents).toBeUndefined();
+      expect(m.incidentsChanged!.map(i => i.inc)).toEqual(["INC-2026-5001", "INC-2026-1000"]);
+      expect(JSON.stringify(m.incidentsChanged).length).toBeLessThan(1000);
+      expect(next().incidentsChanged).toBeUndefined();
+    });
+
+    it("one leaving the list, or an older one joining it, sends the list again", () => {
+      const { S, next } = open();
+      S.incidents.splice(10, 1);
+      expect(next().incidents).toHaveLength(4999);
+      S.incidents.push(incident(0));
+      expect(next().incidents).toHaveLength(5000);
+      expect(next().incidents).toBeUndefined();
+    });
   });
 });
 
