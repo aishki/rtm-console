@@ -49,7 +49,7 @@ function playAndCompare(midway?: (rt: Runtime) => void) {
       const msg = tickMsg(rt, c.view, c.since, last, c.sent);
       if (msg.ledger.length) deltas.ledger++;
       if (msg.agentsChanged) deltas.agentsChanged++;
-      if (msg.incidents) deltas.incidents++;
+      if (msg.incidentsChanged) deltas.incidents++;
       c.data = mergeMsg(c.data, wire(msg));
       c.since = sinceNow(rt);
     }

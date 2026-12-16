@@ -65,13 +65,21 @@ export function mergeLedger(old: Instance[], delta: Instance[], max = LEDGER_WIN
   return out.length > max ? out.slice(0, max) : out;
 }
 
+/** Put changed incidents in their places and new ones on top (they come newest first). */
+export function mergeIncidents(old: Incident[], delta: Incident[] | undefined): Incident[] {
+  if (!delta?.length) return old;
+  const changed = new Map(delta.map(i => [i.inc, i]));
+  const merged = old.map(i => { const c = changed.get(i.inc); if (c) changed.delete(i.inc); return c ?? i; });
+  return [...changed.values(), ...merged];
+}
+
 /** The console's data after one stream message: a snapshot (init) starts over, a tick changes only what it carries. */
 export function mergeMsg(prev: ConsoleData, msg: StreamMsg): ConsoleData {
   const init = msg.type === "init";
   return {
     t: msg.t, mode: msg.mode, staleFor: msg.staleFor, agentT: msg.agentT, agentsLoading: msg.agentsLoading ?? false, replay: msg.replay, queue: msg.queue,
     // Left out of a tick means unchanged.
-    rules: msg.rules ?? prev.rules, incidents: msg.incidents ?? prev.incidents, org: msg.org ?? prev.org, queues: msg.queues ?? (msg.queuesChanged ? { ...prev.queues, ...msg.queuesChanged } : init ? {} : prev.queues),
+    rules: msg.rules ?? prev.rules, incidents: msg.incidents ?? mergeIncidents(prev.incidents, msg.incidentsChanged), org: msg.org ?? prev.org, queues: msg.queues ?? (msg.queuesChanged ? { ...prev.queues, ...msg.queuesChanged } : init ? {} : prev.queues),
     agents: msg.agents ?? mergeAgents(prev.agents, msg.agentsChanged),
     members: msg.members ?? (init ? {} : prev.members), leads: msg.leads ?? (init ? {} : prev.leads),
     unsupervised: msg.unsupervised ?? (init || msg.leads ? 0 : prev.unsupervised), severalLobs: msg.severalLobs ?? (init || msg.leads ? 0 : prev.severalLobs),

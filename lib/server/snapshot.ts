@@ -1,4 +1,4 @@
-import type { Agent, AgentView, FloorChoice, InitMsg, Instance, QueueCounts, TickMsg, View } from "@/lib/types";
+import type { Agent, AgentView, FloorChoice, Incident, InitMsg, Instance, QueueCounts, TickMsg, View } from "@/lib/types";
 import type { OrgId } from "@/lib/orgs";
 import type { OrgRole } from "@/lib/engine/identity";
 import { toView } from "@/lib/agentTimes";
@@ -7,7 +7,7 @@ import { queueMapRev, loadQueueMap } from "./queueMapStore";
 import { SimFeed } from "@/lib/feed/SimFeed";
 import type { Batch, Runtime } from "./runtime";
 import { type Me, canViewAs } from "./session";
-import { agentByUid, changedSince, incidentsByAgent, incidentsPrint, ledgerAggs, ledgerByAgent } from "./tickShared";
+import { agentByUid, changedSince, incidentText, incidentsByAgent, incidentsPrint, ledgerAggs, ledgerByAgent } from "./tickShared";
 import { LEDGER_WINDOW, type LedgerAgg, aggKey, emptyAgg } from "@/lib/ledgerAgg";
 import { canCue, cueAgentName, isDemoPresenter } from "./demo";
 
@@ -21,7 +21,9 @@ export const sinceNow = (rt: Runtime): Since => ({ rev: rt.engine.S.rev, rosterR
 export interface Sent {
   /** Each agent's wire form as last sent, by id. */
   agents: Map<number, string>;
-  rules?: string; incidents?: string; org?: string;
+  rules?: string; org?: string;
+  /** Each incident as last sent, as JSON, by number. */
+  incidents?: Map<string, string>;
   /** The whole (unscoped) incident list as last seen: while it holds, this connection's incidents cannot have changed. */
   incidentsPrint?: string;
   /** Each call-out aggregate as last sent, as JSON, by key. */
@@ -113,6 +115,32 @@ function ledgerPart(S: Runtime["engine"]["S"], view: View, since: Since | null, 
 }
 
 /**
+ * The incidents part of a message: `list` is the viewer's whole span, newest first. A snapshot sends all of it; after
+ * that only what changed or is new, because unfinished incidents stay for days and the whole list on every change is
+ * megabytes per second. The browser puts new ones on top, so when one left the span, or an older one joined it, it
+ * gets the whole list again.
+ */
+function incidentsPart(list: Incident[], batch: Batch, sent: Sent | undefined, snapshot: boolean): Pick<TickMsg, "incidents" | "incidentsChanged"> {
+  if (!sent) return { incidents: list };
+  const had = snapshot ? undefined : sent.incidents;
+  const changed: Incident[] = [];
+  let known = 0, inPlace = true;
+  if (had) {
+    for (const i of list) {
+      const before = had.get(i.inc);
+      if (before === undefined) { if (known) inPlace = false; } else known++;
+      if (before !== incidentText(batch, i)) changed.push(i);
+    }
+  }
+  if (!had || !inPlace || known !== had.size) {
+    sent.incidents = new Map(list.map(i => [i.inc, incidentText(batch, i)]));
+    return { incidents: list };
+  }
+  for (const i of changed) had.set(i.inc, incidentText(batch, i));
+  return changed.length ? { incidentsChanged: changed } : {};
+}
+
+/**
  * Everything one viewer is allowed to see, scoped server-side. `since` limits the ledger to
  * instances changed after its revision, and leaves out the membership and mapping it already
  * has (null sends the whole scoped ledger, membership and mapping). With `sent`, agents,
@@ -133,7 +161,7 @@ export function tickMsg(rt: Runtime, view: View, since: Since | null, batch: Bat
   let json = jsonCache.get(batch);
   if (!json) jsonCache.set(batch, (json = { rules: JSON.stringify(S.rules) }));
   /** The value when this subscriber does not have it yet, else undefined. */
-  const ifChanged = <T,>(field: "rules" | "incidents" | "org", value: T, text = JSON.stringify(value)): T | undefined => {
+  const ifChanged = <T,>(field: "rules" | "org", value: T, text = JSON.stringify(value)): T | undefined => {
     if (sent && since && sent[field] === text) return undefined;
     if (sent) sent[field] = text;
     return value;
@@ -170,10 +198,10 @@ export function tickMsg(rt: Runtime, view: View, since: Since | null, batch: Bat
   }
   // Teams change only with the roster. Incidents are scoped again only when the whole list changed or the roster did (a span can move).
   const org = sent && since && !reload && sent.org !== undefined ? undefined : ifChanged("org", scopeTeams(S, view));
-  let incidents: TickMsg["incidents"];
+  let incidents: Pick<TickMsg, "incidents" | "incidentsChanged"> = {};
   // A snapshot skips the whole-list fingerprint (it would be rebuilt per connection); the first tick after it re-scopes once.
   const print = since ? incidentsPrint(S, batch) : undefined;
-  if (!sent || !since || reload || sent.incidentsPrint !== print) incidents = ifChanged("incidents", since && isAgent && view.who ? incidentsByAgent(S, batch).get(view.who) ?? [] : scopeIncidents(S, view, S.incidents));
+  if (!sent || !since || reload || sent.incidentsPrint !== print) incidents = incidentsPart(since && isAgent && view.who ? incidentsByAgent(S, batch).get(view.who) ?? [] : scopeIncidents(S, view, S.incidents), batch, sent, !since);
   if (sent) sent.incidentsPrint = print;
   const { ledger, ledgerAgg, ledgerAggChanged } = ledgerPart(S, view, since, batch, sent, reload);
   return {
@@ -181,7 +209,7 @@ export function tickMsg(rt: Runtime, view: View, since: Since | null, batch: Bat
     rules: ifChanged("rules", S.rules, json.rules),
     org,
     ...agentDelta(agents, S.agentT, batch, sent, reload),
-    incidents,
+    ...incidents,
     ledger, ledgerAgg, ledgerAggChanged,
     queues, queuesChanged, members, leads, unsupervised: noSupervisor, severalLobs: manyLobs, viewerName: viewerName(view, S),
     queueMap: !since || since.mapRev !== queueMapRev() ? loadQueueMap() : undefined,
