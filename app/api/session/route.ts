@@ -1,6 +1,7 @@
 import { authorize, deny, readJson } from "@/lib/server/guard";
 import { resolveView } from "@/lib/engine/scope";
 import { canViewAs, isRole, writeView } from "@/lib/server/session";
+import { notifySessionFloor } from "@/lib/server/floor";
 import { demoViewWho } from "@/lib/server/demo";
 
 export async function GET() {
@@ -21,5 +22,7 @@ export async function POST(req: Request) {
   const who = typeof body.who === "string" ? body.who : demoViewWho(ctx.rt, body.role);
   const view = resolveView(ctx.S, { role: body.role, who });
   await writeView(view);
+  // Streams keep the view they opened with: this session's other tabs reconnect onto the new one.
+  notifySessionFloor(ctx.sid);
   return Response.json({ view });
 }

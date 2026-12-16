@@ -5,7 +5,7 @@ import { isOrgId } from "@/lib/orgs";
 import type { OrgRole } from "@/lib/engine/identity";
 import { type Runtime, connectedOrgs, runtimeForFloor } from "./runtime";
 import { NOT_CONNECTED_TEXT, NO_ACCESS_TEXT, STARTING_TEXT } from "./auth/sessions";
-import { type Me, type Session, readSession } from "./session";
+import { type Cookies, type Me, type Session, readSession } from "./session";
 
 /** `floor` is the floor the session chose (a replay may be running over it); `orgs` every org the person is on. */
 export interface Ctx { sid: string; me: Me; view: View; perms: Perms; rt: Runtime; S: EngineState; floor: FloorChoice; orgs: OrgRole[] }
@@ -16,16 +16,16 @@ export const actorOf = (ctx: Pick<Ctx, "view" | "me">): Actor => ({ ...ctx.view,
 export const deny = (status: number, error: string): Response => Response.json({ error }, { status });
 
 /** The signed-in person, or the answer to give: 401 when nobody is signed in, 503 while the floors load, 403 when they are on none. */
-export async function signedIn(): Promise<Session | Response> {
-  const session = await readSession();
+export async function signedIn(kept?: Cookies): Promise<Session | Response> {
+  const session = await readSession(kept);
   if (!session) return deny(401, "Not signed in.");
   if ("denied" in session) return session.denied === "starting" ? deny(503, STARTING_TEXT) : deny(403, NO_ACCESS_TEXT);
   return session;
 }
 
-/** Identify the caller and resolve their span. Every API route starts here. */
-export async function authorize(): Promise<Ctx | Response> {
-  const session = await signedIn();
+/** Identify the caller and resolve their span. Every API route starts here. `kept`: cookies read earlier (an open stream's re-check). */
+export async function authorize(kept?: Cookies): Promise<Ctx | Response> {
+  const session = await signedIn(kept);
   if (session instanceof Response) return session;
   // Their replay, else the floor they chose; 503 while that floor has not started (an org without a token, say).
   const rt = runtimeForFloor(session.sid, session.floor);
