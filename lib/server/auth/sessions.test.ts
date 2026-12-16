@@ -229,8 +229,8 @@ describe("resolveSession", () => {
       const r = await resolveSession(row({ domainId: "AG99999" }), deps({ floors: [] }), t0);
       expect(r).toMatchObject({ floor: "commercial", orgs: allOrgs("admin") });
     });
-    it("an Admin's simulator: the listed role, no person, no org", async () => {
-      const d = deps({ privateExists: k => k === "sim" });
+    it("a developer's simulator (here an Admin who is in rtmdevs): the listed role, no person, no org", async () => {
+      const d = deps({ privateExists: k => k === "sim", lists: withDevs("AG99999") });
       const r = await resolveSession(row({ domainId: "AG99999", floor: "sim" }), d, t0);
       expect(r).toEqual({
         me: { domainId: "AG99999", name: "Test Agent", role: "admin", who: null, org: null },
@@ -238,8 +238,14 @@ describe("resolveSession", () => {
       });
       expect(d.sessions.setSessionFloor).not.toHaveBeenCalled();
     });
+    it("an Admin who is not a developer never stays on a private floor: the default org, and the choice is reset", async () => {
+      const d = deps({ privateExists: () => true });
+      const r = await resolveSession(row({ domainId: "AG99999", floor: "sim" }), d, t0);
+      expect(r && "floor" in r && r.floor).toBe("commercial");
+      expect(d.sessions.setSessionFloor).toHaveBeenCalledWith("h1", null);
+    });
     it("a private floor that is gone falls back to the default org and resets the choice", async () => {
-      const d = deps();
+      const d = deps({ lists: withDevs("AG99999") });
       const r = await resolveSession(row({ domainId: "AG99999", floor: "demo" }), d, t0);
       expect(r && "floor" in r && r.floor).toBe("commercial");
       expect(d.sessions.setSessionFloor).toHaveBeenCalledWith("h1", null);

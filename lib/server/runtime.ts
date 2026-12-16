@@ -26,7 +26,7 @@ import { env } from "@/lib/env";
 import { bootIncidentSeq, bootLastInstance, bootRules, store, takeBootFloor } from "./store";
 
 // Server-side home of the rules engine. Every org with a Genesys token has its own live runtime,
-// started at boot one after another; a CSV replay, and an Admin's simulator or demo floor, get their
+// started at boot one after another; a CSV replay, and a developer's simulator or demo floor, get their
 // own runtime per session so they never disturb the live feeds.
 // State is in memory, so this needs a single long-lived Node process (not serverless).
 

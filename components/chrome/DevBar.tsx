@@ -5,18 +5,8 @@
 
 import { useEffect, useRef, useState } from "react";
 import { alertState, enableAlerts, pauseAlerts, syncAlerts, useAlertState } from "@/lib/client/alerts";
-import { api, attempt } from "@/lib/client/api";
 import { type DevSwitch, loadDevSettings, useDevSettings } from "@/lib/client/devSettings";
 import { useConsole } from "@/lib/client/store";
-import { chosenMessage } from "@/lib/client/floorMenu";
-import { ORGS, type OrgId } from "@/lib/orgs";
-/** A data source choice: a Genesys org's live feed, the simulator or the demo floor. */
-type Choice = OrgId | "sim" | "demo";
-const SOURCES: { id: Choice; label: string; hint: string; dot: string }[] = [
-  ...ORGS.map(o => ({ id: o.id, label: o.name.replace(/^Anthem /, ""), hint: `${o.name} · Genesys ${o.region}`, dot: "var(--turquoise)" })),
-  { id: "sim", label: "Simulation", hint: "Invented activity", dot: "var(--light-purple)" },
-  { id: "demo", label: "Demo", hint: "For presenting: the real queues and teams, invented people. Keys 2, 3 walk the cue agent up the ladder (1 too, unless you are a developer: then 1 shows a sample pop-up for the view); 0 picks another.", dot: "var(--light-purple)" },
-];
 const SWITCHES: { key: DevSwitch; label: string; hint: string }[] = [
   { key: "toasts", label: "Toasts", hint: "Toasts raised by the floor. Toasts from your own clicks still show." },
   { key: "nudges", label: "Nudge pop-ups", hint: "The agent's nudge pop-up." },
@@ -26,48 +16,6 @@ const SWITCHES: { key: DevSwitch; label: string; hint: string }[] = [
 const label = "font-medium text-[#B9AED6]";
 // Inline switches and dividers need the full row; below 1536px the switches move into a menu (see NotificationMenu).
 const divider = <span aria-hidden="true" className="hidden h-5 w-px bg-white/15 2xl:block" />;
-
-/** The floor this session views (as the header's switcher): one of the person's orgs, or (Admins only) their own simulator or demo floor. Only this session changes. */
-function DataSource() {
-  const ready = useConsole(s => s.status === "ready");
-  const source = useConsole(s => s.feed);
-  const floor = useConsole(s => s.floor);
-  const orgs = useConsole(s => s.orgs);
-  const canPrivate = useConsole(s => s.canPrivateFloors);
-  const isReplay = useConsole(s => s.mode === "replay");
-  const toast = useConsole(s => s.toast);
-  const cueAgent = useConsole(s => s.cueAgent);
-  if (!ready || isReplay || source === "csv") return null;
-  const isOn = (id: Choice) => id === floor;
-  const allowed = (id: Choice) => (id === "sim" || id === "demo" ? canPrivate : orgs.some(o => o.org === id));
-  const pick = async (id: Choice) => {
-    if (isOn(id)) return;
-    const res = await attempt(api.setFloor(id));
-    if (res) toast("info", ...chosenMessage(res));
-  };
-  return (
-    <div className="flex items-center gap-2">
-      <span className={label}>Data</span>
-      <div
-        role="radiogroup" aria-label="Data source" title={canPrivate ? undefined : "Only your own orgs can be chosen; the simulation and demo are for Admins."}
-        className="inline-flex rounded-pill bg-white/10 p-0.5 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.18)]"
-      >
-        {SOURCES.map(s => {
-          const on = isOn(s.id);
-          return (
-            <button
-              key={s.id} type="button" role="radio" aria-checked={on} title={s.id === "demo" && on && cueAgent ? `${s.hint} Cue agent: ${cueAgent}.` : s.hint} disabled={!allowed(s.id) && !on} onClick={() => void pick(s.id)}
-              className={`inline-flex h-6 items-center gap-1.5 rounded-pill px-3 font-semibold transition-colors duration-200 ease-standard disabled:cursor-not-allowed disabled:opacity-50 ${on ? "bg-white text-purple-900" : "text-[#D9D2EE] enabled:hover:bg-white/10"}`}
-            >
-              <span className="h-[7px] w-[7px] rounded-full" style={{ background: on ? s.dot : "rgba(255,255,255,0.35)" }} />
-              {s.label}
-            </button>
-          );
-        })}
-      </div>
-    </div>
-  );
-}
 
 /** One on/off switch on the dark bar. */
 function Switch({ on, label: text, hint, onClick }: { on: boolean; label: string; hint: string; onClick: () => void }) {
@@ -171,8 +119,8 @@ function NotificationMenu() {
 }
 
 /**
- * The dark strip above the navbar with the developer controls: the data source and the notification switches
- * (View as is in the context bar, for developers). The striped bottom edge marks it as not part of the product.
+ * The dark strip above the navbar with the developer controls: the notification switches (the floor switcher, with
+ * the simulation and demo for developers, and View as are in the context bar). The striped bottom edge marks it as not part of the product.
  */
 export function DevBar() {
   useEffect(loadDevSettings, []);
@@ -182,8 +130,6 @@ export function DevBar() {
       <span title="Development only · removed in production" className="inline-flex h-6 items-center gap-2 rounded-pill bg-warning/15 pl-2 pr-2.5 text-[11px] font-bold tracking-[0.08em] text-warning shadow-[inset_0_0_0_1px_rgba(242,188,53,0.45)]">
         <span className="h-[7px] w-[7px] rounded-full bg-warning motion-safe:animate-pulse" />DEV BUILD
       </span>
-      {divider}
-      <DataSource />
       {divider}
       <NotificationSwitches />
       <NotificationMenu />

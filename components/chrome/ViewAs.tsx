@@ -37,14 +37,16 @@ export function ViewAs() {
     : view.role === "mgr" ? [{ label: "Managers", items: people.mgrs }]
     : [];
   return (
-    <div className="flex flex-wrap items-center gap-2.5">
-      <span className="text-[13px] font-semibold text-muted">View as</span>
+    // Its pieces sit straight in the context bar's one line (display: contents): the role list keeps its width, the person
+    // picker narrows rather than wrapping, and the label shows on large screens only.
+    <div className="contents">
+      <span className="hidden shrink-0 text-[13px] font-semibold text-muted lg:inline">View as</span>
       <Select
         value={view.role} onChange={role => void attempt(api.setView(role, null))} options={ROLE_OPTIONS} aria-label="View as role"
-        className="h-8 rounded-8 border border-purple bg-white px-3 text-[13px] font-semibold text-purple-900"
+        className="h-8 shrink-0 rounded-8 border border-purple bg-white px-3 text-[13px] font-semibold text-purple-900"
       />
       {groups.length > 0 && (
-        <div className="w-[300px] max-w-full">
+        <div className="min-w-[120px] shrink basis-[300px]">
           <PersonSearch
             value={view.who ?? ""} aria-label="Person" groups={groups} states={states} onOpenChange={setPicking}
             onChange={who => void attempt(api.setView(view.role, who))}

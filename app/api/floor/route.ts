@@ -4,7 +4,7 @@ import { NOT_CONNECTED_TEXT, chooseFloor, notifySessionFloor } from "@/lib/serve
 import { isOrgId } from "@/lib/orgs";
 import { connectedOrgs, dropPrivateFloor, dropPrivateFloors, hasPrivateFloor, orgRuntime, privateFloor } from "@/lib/server/runtime";
 import { STARTING_TEXT } from "@/lib/server/auth/sessions";
-import { readSession } from "@/lib/server/session";
+import { canViewAs, readSession } from "@/lib/server/session";
 import { floorInfo, usesRealNames } from "@/lib/server/snapshot";
 import { cueAgentName } from "@/lib/server/demo";
 import { store } from "@/lib/server/store";
@@ -22,12 +22,12 @@ export async function GET() {
   if ("denied" in session) return Response.json({ floor: null, orgs: [], canPrivateFloors: false });
   const connected = connectedOrgs();
   const notice = isOrgId(session.floor) && !connected.includes(session.floor) ? NOT_CONNECTED_TEXT : null;
-  return Response.json({ ...floorInfo(session.floor, session.orgs, session.me.role, connected), notice });
+  return Response.json({ ...floorInfo(session.floor, session.orgs, canViewAs(session.me), connected), notice });
 }
 
 /**
  * Choose the floor this session views: { floor }, one of the caller's orgs (Admins and Senior Leaders: any), or, for
- * an Admin (their own role, never a "View as" one), their own simulator or demo floor. Only this session's streams
+ * a developer (rtmdevs, whatever role they hold or view as), their own simulator or demo floor. Only this session's streams
  * end, so they reconnect onto the new floor; nobody else's console changes.
  * Not authorize(): someone viewing an org that has not started (no token yet) must still be able to switch away.
  * Choosing an org stops the session's own simulator and demo floor; choosing one of them stops the other (they hold
@@ -37,7 +37,7 @@ export async function GET() {
 export async function POST(req: Request) {
   const session = await signedIn();
   if (session instanceof Response) return session;
-  const choice = chooseFloor(session, (await readJson(req)).floor);
+  const choice = chooseFloor(session, (await readJson(req)).floor, canViewAs(session.me));
   if (!choice.ok) return deny(choice.status, choice.error);
   const { floor } = choice;
   const isPrivate = floor === "sim" || floor === "demo";

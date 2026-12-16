@@ -13,7 +13,7 @@ export async function POST(req: Request) {
   const ctx = await authorize();
   if (ctx instanceof Response) return ctx;
   const rt = hasPrivateFloor(ctx.sid, "demo") ? privateFloor(ctx.sid, "demo") as DemoRuntime : null;
-  // An Admin without a demo floor gets the 409 below; anyone else without the keys is refused here.
+  // Only a developer can have a demo floor. An Admin without one gets the 409 below; anyone else without the keys is refused here.
   if (!ctx.perms.feed && !(rt && canCue(rt, ctx.perms, canViewAs(ctx.me)))) return deny(403, "Your role does not allow this action.");
   const { action } = await readJson(req);
   if (action !== "next" && action !== "reset") return deny(400, "Unknown cue.");
