@@ -10,12 +10,17 @@ const m = vi.hoisted(() => ({
   saveFails: false,
   lenient: null as unknown,
   privates: new Set<string>(),
+  // rtmdevs: the Admin fixture is a developer, the Team Lead is not.
+  devs: new Set<string>(["AG10001"]),
 }));
 vi.mock("@/lib/server/guard", async () => ({
   ...(await vi.importActual<object>("@/lib/server/guard")),
   signedIn: async () => m.session,
 }));
-vi.mock("@/lib/server/session", () => ({ readSession: async () => m.lenient }));
+vi.mock("@/lib/server/session", () => ({
+  readSession: async () => m.lenient,
+  canViewAs: (me: { domainId: string }) => m.devs.has(me.domainId),
+}));
 vi.mock("@/lib/server/runtime", () => ({
   connectedOrgs: () => m.connected,
   orgRuntime: (org: string) => m.running[org],
@@ -58,6 +63,7 @@ beforeEach(() => {
   m.connected = ["commercial"];
   m.running = { commercial: { feed: { kind: "gencloud" }, genesysOrg: "commercial", engine: { S: { agents: [] } } } };
   m.saveFails = false;
+  m.devs = new Set(["AG10001"]);
   m.lenient = null;
   m.privates = new Set();
 });
@@ -92,16 +98,27 @@ describe("POST /api/floor", () => {
     expect(await (await choose("gbd")).json()).toMatchObject({ floor: "gbd", feed: null, notice: "The console is starting. Try again in a minute." });
   });
 
-  it("refuses another person's org and private floors to anyone but an Admin, saving nothing", async () => {
+  it("refuses another person's org and private floors to anyone but a developer, saving nothing", async () => {
     m.session = lead;
     const other = await choose("specialty");
     expect(other.status).toBe(403);
     expect(await other.json()).toEqual({ error: "Not one of your floors." });
     const sim = await choose("demo");
     expect(sim.status).toBe(403);
-    expect(await sim.json()).toEqual({ error: "Your role does not allow this action." });
+    expect(await sim.json()).toEqual({ error: "The simulation and demo floors are for developers." });
     expect((await choose("nowhere")).status).toBe(400);
+    // An Admin who is not in rtmdevs gets the orgs only.
+    m.session = admin;
+    m.devs = new Set();
+    expect((await choose("sim")).status).toBe(403);
     expect(m.calls).toEqual([]);
+  });
+
+  it("lets a developer open the simulator whatever their role", async () => {
+    m.session = lead;
+    m.devs = new Set(["AG10002"]);
+    expect((await choose("sim")).status).toBe(200);
+    expect(m.calls[0]).toBe("private sid-b sim gbd");
   });
 
   it("passes on the answer for someone not signed in or not let in", async () => {
@@ -149,6 +166,9 @@ describe("GET /api/floor", () => {
     expect(await (await get()).json()).toEqual({
       floor: "gbd", orgs: [{ org: "gbd", role: "tl", connected: false }], canPrivateFloors: false, notice: "This org is not connected yet.",
     });
+    m.lenient = admin;
+    m.devs = new Set();
+    expect((await (await get()).json()).canPrivateFloors).toBe(false);
   });
 
   it("answers while a person is not let in (nothing to switch to), and 401 when nobody is signed in", async () => {

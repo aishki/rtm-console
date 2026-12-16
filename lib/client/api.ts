@@ -63,7 +63,7 @@ export const api = {
     return view;
   },
   /**
-   * Choose the floor this session views: one of the person's orgs, or (Admins) their own simulator or demo floor.
+   * Choose the floor this session views: one of the person's orgs, or (developers) their own simulator or demo floor.
    * Nobody else's console changes. The stream is re-opened at once onto the new floor. `notice` says why an org
    * shows nothing yet (no token, or still starting).
    */

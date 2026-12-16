@@ -3,11 +3,11 @@ import { placeLabel } from "./overrides";
 
 export const PERMS: Record<Role, Perms> = {
   // No role has the Access tab: it is for developers (rtmdevs), whatever their role; usePerms adds it for them.
-  admin: { tabs: ["console", "dash", "rules", "ledger"], rulesEdit: true, invAct: true, export: true, ackAll: true, ir: true, replay: true, feed: true, mapping: true, desc: () => "Full access: rules admin, ledger controls, all teams" },
-  senior: { tabs: ["dash"], rulesEdit: false, invAct: false, export: false, ackAll: false, ir: false, replay: false, feed: false, mapping: false, desc: () => "Dashboards with team breakdown, read-only, all teams" },
-  mgr: { tabs: ["console", "dash", "rules", "ledger"], rulesEdit: true, invAct: true, export: true, ackAll: false, ir: true, replay: true, feed: false, mapping: false, desc: w => `Span of ${w}, incident tiles + rules admin` },
-  tl: { tabs: ["console", "dash", "ledger"], rulesEdit: false, invAct: false, export: false, ackAll: false, ir: false, replay: false, feed: false, mapping: false, desc: w => `Direct reports of ${w} only` },
-  agent: { tabs: ["myview"], rulesEdit: false, invAct: false, export: false, ackAll: false, ir: false, replay: false, feed: false, mapping: false, desc: w => `What ${w} sees: own targets and pop-ups` },
+  admin: { tabs: ["console", "dash", "rules", "ledger"], rulesEdit: true, invAct: true, export: true, ir: true, replay: true, feed: true, mapping: true, desc: () => "Full access: rules admin, ledger controls, all teams" },
+  senior: { tabs: ["dash"], rulesEdit: false, invAct: false, export: false, ir: false, replay: false, feed: false, mapping: false, desc: () => "Dashboards with team breakdown, read-only, all teams" },
+  mgr: { tabs: ["console", "dash", "rules", "ledger"], rulesEdit: true, invAct: true, export: true, ir: true, replay: true, feed: false, mapping: false, desc: w => `Span of ${w}, incident tiles + rules admin` },
+  tl: { tabs: ["console", "dash", "ledger"], rulesEdit: false, invAct: false, export: false, ir: false, replay: false, feed: false, mapping: false, desc: w => `Direct reports of ${w} only` },
+  agent: { tabs: ["myview"], rulesEdit: false, invAct: false, export: false, ir: false, replay: false, feed: false, mapping: false, desc: w => `What ${w} sees: own targets and pop-ups` },
 };
 
 /** Reporting lines by uid: who each agent's and leader's supervisor is. */

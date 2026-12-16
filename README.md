@@ -78,7 +78,7 @@ The brand logo PNGs are in `public/assets/logos/`: `carelon-global-solutions.png
 ### What you see in each mode
 
 - **Dev or prod with a Genesys token** (`GENESYS_TOKEN`, `GBD_TOKEN`, `SPECIALTY_TOKEN`, or one pasted on `/admin/token`): every org that has a token starts at boot (all at once) and shows live agents and queues from the queue map's queues (Commercial falls back to the saved view while no queue map is uploaded). Bootstrap failure or an expired token keeps that org's feed silent until a fresh token is pasted on `/admin/token` or the server restarts.
-- **Local development without Genesys tokens:** no org floor runs, so nobody gets in on a role from the roster. Only a listed Admin (a Domain ID in `RTM_ADMIN_IDS`, or in the Admin group once CGS One is connected) can sign in, and then chooses the **Simulator** (or the Demo floor) from the floor switcher: 199 simulated agents in 10 teams, starting at 08:15 with 15 minutes of history, random repeat offenders, and one 44-second feed outage four minutes in. Everyone else is told they were not found at sign-in (404), or that they have no access if their session was already open.
+- **Local development without Genesys tokens:** no org floor runs, so nobody gets in on a role from the roster. Only a listed Admin (a Domain ID in `RTM_ADMIN_IDS`, or in the Admin group once CGS One is connected) can sign in, and a developer (a member of `rtmdevs`, which needs `MONGODB_URI_CGSONE`) then chooses the **Simulator** (or the Demo floor) from the floor switcher: 199 simulated agents in 10 teams, starting at 08:15 with 15 minutes of history, random repeat offenders, and one 44-second feed outage four minutes in. Everyone else is told they were not found at sign-in (404), or that they have no access if their session was already open.
 
 ### The dev bar
 
@@ -144,7 +144,7 @@ The console watches three Genesys organizations, listed in `lib/orgs.ts`: **Anth
 
 ### Refreshing the Genesys token
 
-The hand-grabbed token expires after about 8 hours. To replace it without restarting the server, open `/admin/token`; an Admin also gets a **Refresh token** link in the feed pill while Gencloud is not responding. The pill only reports "not responding" once the feed has been silent for longer than the "Gencloud not responding" rule's threshold (30 seconds by default); shorter gaps are normal between the 5-second polls.
+The hand-grabbed token expires after about 8 hours. To replace it without restarting the server, open `/admin/token` (it needs `RTM_ADMIN_SECRET`); the feed pill no longer links to it, and the shortcut moves to the Developer area's Feeds & tokens section (backlog item 39). The pill only reports "not responding" once the feed has been silent for longer than the "Gencloud not responding" rule's threshold (30 seconds by default); shorter gaps are normal between the 5-second polls.
 
 - Pick the org (it starts as the org you are viewing, else Commercial), then paste the admin secret (`RTM_ADMIN_SECRET`) and the new bearer token. A leading `Bearer ` is stripped.
 - The server checks the token in that org's region: Genesys must accept it, and it must find the org's watched queues and read their statistics. The reply names the user and the Genesys org the token belongs to, so a token pasted under the wrong org shows.
@@ -365,7 +365,7 @@ All routes are under `/api`. Errors are `{ "error": string }`. Every route excep
 | `GET /rules` | roles with the Rules tab | | `{ rules, canEdit }` |
 | `PATCH /rules` | `rulesEdit` | `{ id, thr?, sev?, route?, on? }` | `{ rule }`. 404 unknown rule, 400 invalid value. |
 | `POST /instances/:n/ack` | Console roles in span; an agent for their own | | `{ instance }`. 404 if outside the span. |
-| `POST /instances/ack-all` | `ackAll` | | `{ count }` |
+| `POST /instances/ack-all` | developer (`rtmdevs`) | | `{ count }`. No button calls it until the Developer area is built (backlog item 39); Admins lost it on 16 Dec 2026. |
 | `POST /instances/:n/comment` | the agent it belongs to | `{ text, ack? }`, text 1–140 chars | `{ instance }` |
 | `POST /incidents/:inc` | `invAct`, in span | `{ action: "start" }`, `{ action: "reopen" }` (back to Open), `{ action: "record", disposition }` or `{ action: "close" }` | `{ incident }`. 409 wrong status, or closing with no disposition or with "Pending Investigation" recorded. |
 | `GET /export/ledger` | `export` | | `RTM_instance_ledger.csv` |
@@ -374,7 +374,7 @@ All routes are under `/api`. Errors are `{ "error": string }`. Every route excep
 | `GET /import/template` | `replay` | | `RTM_floor_data_template.xlsx` |
 | `POST /import/validate` | `replay`, not on the live Genesys feed | multipart: `file` (.xlsx) | `{ summary, warnings }`, or 400 `{ error, errors[] }` |
 | `GET /floor` | signed in | | `{ floor, orgs: [{ org, role, connected }], canPrivateFloors }`: the caller's floor and what they may choose. A session turned away ("starting", no access) gets `floor: null`, `orgs: []`. |
-| `POST /floor` | signed in | `{ floor: "commercial" \| "gbd" \| "specialty" \| "sim" \| "demo" }` | `{ feed, genesysOrg, realNames }`. Changes only the caller's floor and reconnects their stream. An org must be one of the caller's (Admins and Senior Leaders: any); `sim` and `demo` need the real role Admin and start the session's own private floor (at most 4 at once). Audited as `floor.choose`. Replaces `POST /feed`. |
+| `POST /floor` | signed in | `{ floor: "commercial" \| "gbd" \| "specialty" \| "sim" \| "demo" }` | `{ feed, genesysOrg, realNames }`. Changes only the caller's floor and reconnects their stream. An org must be one of the caller's (Admins and Senior Leaders: any); `sim` and `demo` need a developer (a member of `rtmdevs`, whatever their role or the role they view as) and start the session's own private floor (at most 4 at once). Audited as `floor.choose`. Replaces `POST /feed`. |
 | `POST /login/check` | anyone (open) | `{ domainId }` | `{ ok: true, domainId, initials }` when the ID would get in. 404 not found (or not on this floor), 429 over the limit, 503 starting or CGSAuth unavailable. |
 | `POST /login` | anyone (open) | `{ domainId, password, next? }` | `{ ok, next }` and the `rtm_session` cookie. 401 wrong password, 403 temporary password, 404 not found, 423 locked, 429 over the limit, 503 starting or CGSAuth unavailable. The texts are in `lib/server/auth/login.ts`. |
 | `POST /logout` | anyone (open) | | `{ ok: true }` always, even with a stale cookie. |

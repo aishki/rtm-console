@@ -36,7 +36,7 @@ export async function authorize(): Promise<Ctx | Response> {
   return { sid: session.sid, me: session.me, view, perms: PERMS[view.role], rt, S: rt.engine.S, floor: session.floor, orgs: session.orgs };
 }
 
-type Flag = "rulesEdit" | "invAct" | "export" | "ackAll" | "ir" | "replay" | "feed" | "mapping";
+type Flag = "rulesEdit" | "invAct" | "export" | "ir" | "replay" | "feed" | "mapping";
 
 /** Authorize and require one PERMS flag. */
 export async function authorizeFor(flag: Flag): Promise<Ctx | Response> {

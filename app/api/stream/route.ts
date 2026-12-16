@@ -2,6 +2,7 @@ import { resolveView } from "@/lib/engine/scope";
 import { authorize } from "@/lib/server/guard";
 import { onSessionFloorChange } from "@/lib/server/floor";
 import { connectedOrgs } from "@/lib/server/runtime";
+import { canViewAs } from "@/lib/server/session";
 import { floorInfo, initMsg, newSent, sinceNow, tickMsg } from "@/lib/server/snapshot";
 import { endStreamWhen, streamLifetimeMs } from "@/lib/server/streamLife";
 import type { StreamMsg } from "@/lib/types";
@@ -29,7 +30,7 @@ export async function GET(req: Request) {
       let since = sinceNow(rt);
       // What this connection has, so each tick carries only the agents, incidents and counts that changed.
       const sent = newSent();
-      send(initMsg(rt, view, ctx.me, floorInfo(ctx.floor, ctx.orgs, ctx.me.role, connectedOrgs()), sent));
+      send(initMsg(rt, view, ctx.me, floorInfo(ctx.floor, ctx.orgs, canViewAs(ctx.me), connectedOrgs()), sent));
       const unsubscribe = rt.subscribe(batch => {
         const msg = tickMsg(rt, view, since, batch, sent);
         since = sinceNow(rt);

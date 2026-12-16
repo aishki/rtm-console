@@ -11,7 +11,7 @@ describe("floorEntries", () => {
     ]);
   });
 
-  it("marks an org without a token Not connected, and gives Admins the simulator and demo floor", () => {
+  it("marks an org without a token Not connected, and gives developers the simulator and demo floor", () => {
     const admin = floorEntries(all("admin"), true);
     expect(admin.map(e => e.label)).toEqual(["Anthem Commercial · US East", "Anthem GBD · US West", "Anthem Specialty · US West", "Simulator", "Demo floor"]);
     expect(admin.find(e => e.id === "specialty")).toMatchObject({ notConnected: true });

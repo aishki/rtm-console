@@ -34,7 +34,7 @@ const BATCH = { toasts: [], nudges: [] };
 const ADMIN: View = { role: "admin", who: null };
 const ME = { domainId: "AG12345", name: "Ada Admin", role: "admin" as const, who: null, org: "commercial" as const };
 const AGENT_ME = { domainId: "AG23456", name: "Amara Reyes", role: "agent" as const, who: "u-amara", org: "commercial" as const };
-const FLOOR = floorInfo("commercial", [{ org: "commercial", role: "admin", who: null }], "admin", ["commercial"]);
+const FLOOR = floorInfo("commercial", [{ org: "commercial", role: "admin", who: null }], true, ["commercial"]);
 
 describe("canViewAs", () => {
   it("is for developers (rtmdevs), whatever their real role", () => {
@@ -76,19 +76,19 @@ describe("initMsg floor", () => {
   it("carries the floor viewed and the person's orgs, with their role and whether each org is connected", () => {
     const orgs = [{ org: "gbd" as const, role: "tl" as const, who: "u-tl" }, { org: "specialty" as const, role: "agent" as const, who: "u-ag" }];
     const me = { domainId: "AG34567", name: "Tia Lead", role: "tl" as const, who: "u-tl", org: "gbd" as const };
-    const m = initMsg(live(), { role: "tl", who: "u-tl" }, me, floorInfo("gbd", orgs, me.role, ["commercial", "gbd"]));
+    const m = initMsg(live(), { role: "tl", who: "u-tl" }, me, floorInfo("gbd", orgs, false, ["commercial", "gbd"]));
     expect(m.floor).toBe("gbd");
     expect(m.orgs).toEqual([{ org: "gbd", role: "tl", connected: true }, { org: "specialty", role: "agent", connected: false }]);
     expect(m.canPrivateFloors).toBe(false);
     expect("canSwitchFeed" in m).toBe(false);
   });
 
-  it("lets only a real Admin have private floors, also while viewing as an agent", () => {
+  it("lets only a developer have private floors, also while viewing as an agent; an Admin who is not one sees only orgs", () => {
     const m = initMsg(live(), { role: "agent", who: "u-amara" }, ME, FLOOR);
     expect(m.canPrivateFloors).toBe(true);
     expect(m.floor).toBe("commercial");
-    const senior = floorInfo("sim", [{ org: "commercial", role: "senior", who: null }], "senior", []);
-    expect(senior.canPrivateFloors).toBe(false);
+    const admin = floorInfo("commercial", [{ org: "commercial", role: "admin", who: null }], false, []);
+    expect(admin.canPrivateFloors).toBe(false);
   });
 });
 

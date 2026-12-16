@@ -1,4 +1,4 @@
-import type { Agent, AgentView, FloorChoice, InitMsg, Instance, QueueCounts, Role, TickMsg, View } from "@/lib/types";
+import type { Agent, AgentView, FloorChoice, InitMsg, Instance, QueueCounts, TickMsg, View } from "@/lib/types";
 import type { OrgId } from "@/lib/orgs";
 import type { OrgRole } from "@/lib/engine/identity";
 import { toView } from "@/lib/agentTimes";
@@ -208,10 +208,10 @@ export type FloorInfo = Pick<InitMsg, "floor" | "orgs" | "canPrivateFloors">;
 
 /**
  * What a connection is told about floors: the one it views, the person's orgs (their role on each, and whether the
- * org has a Genesys token: `connected`), and whether they may open a private floor (`realRole`: never a "View as" role).
+ * org has a Genesys token: `connected`), and whether they may open a private floor (`dev`: they are in rtmdevs).
  */
-export function floorInfo(floor: FloorChoice, orgs: OrgRole[], realRole: Role, connected: OrgId[]): FloorInfo {
-  return { floor, orgs: orgs.map(({ org, role }) => ({ org, role, connected: connected.includes(org) })), canPrivateFloors: realRole === "admin" };
+export function floorInfo(floor: FloorChoice, orgs: OrgRole[], dev: boolean, connected: OrgId[]): FloorInfo {
+  return { floor, orgs: orgs.map(({ org, role }) => ({ org, role, connected: connected.includes(org) })), canPrivateFloors: dev };
 }
 
 /** The first message on a connection. `sent` starts recording what the connection has from here. */

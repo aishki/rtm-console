@@ -1,7 +1,8 @@
 "use client";
 
-import { type KeyboardEvent, useEffect, useId, useRef, useState } from "react";
+import { Fragment, type KeyboardEvent, useEffect, useId, useRef, useState } from "react";
 import { type FloorEntry, floorEntries, floorLabel } from "@/lib/client/floorMenu";
+import { orgOf } from "@/lib/orgs";
 import type { FloorChoice, InitMsg } from "@/lib/types";
 
 interface Props {
@@ -15,8 +16,8 @@ interface Props {
 
 /**
  * The floor this person views, and a menu of the others: their orgs ("Anthem GBD · US West", with their role there;
- * "Not connected" for an org with no Genesys token), and for Admins their own simulator and demo floor. Only this
- * session changes. Hidden when there is nothing to switch to (one org, not an Admin or Senior Leader).
+ * "Not connected" for an org with no Genesys token), and for developers (rtmdevs) their own simulator and demo floor.
+ * Only this session changes. Hidden when there is nothing to switch to (one org and not a developer).
  */
 export function FloorSwitcher({ floor, orgs, canPrivateFloors, onChoose }: Props) {
   const id = useId();
@@ -58,38 +59,56 @@ export function FloorSwitcher({ floor, orgs, canPrivateFloors, onChoose }: Props
     run();
   };
 
+  const cur = floorParts(floor);
   return (
-    <div ref={boxRef} className="relative">
+    <div ref={boxRef} className="relative min-w-0">
       <button
         ref={btnRef} type="button" aria-haspopup="menu" aria-expanded={open} aria-controls={open ? id : undefined} disabled={busy}
-        title="Choose the floor you view. Only your console changes."
+        aria-label={`Floor: ${floorLabel(floor)}`} title="Choose the floor you view. Only your console changes."
         onClick={() => setOpen(!open)} onKeyDown={e => { if (e.key === "ArrowDown" && !open) { e.preventDefault(); setOpen(true); } }}
-        className="inline-flex h-8 items-center gap-2 rounded-pill bg-white px-3.5 text-[13px] font-semibold text-purple-900 shadow-[inset_0_0_0_1px_var(--border-hairline)] transition-colors duration-200 ease-standard enabled:hover:bg-tint disabled:cursor-wait disabled:opacity-60"
+        className={`inline-flex h-8 max-w-full items-center gap-2 rounded-8 px-2.5 text-[13px] text-purple-900 outline-none transition-colors duration-200 ease-standard enabled:hover:bg-pale-purple focus-visible:shadow-[0_0_0_2px_var(--purple)] disabled:cursor-wait disabled:opacity-60 ${open ? "bg-pale-purple" : ""}`}
       >
-        <span>{floorLabel(floor)}</span>
-        <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true" className={`shrink-0 text-purple transition-transform duration-200 ease-standard ${open ? "rotate-180" : ""}`}>
+        <span className="truncate font-semibold">{cur.name}</span>
+        {cur.detail && <span className="hidden shrink-0 text-muted xl:inline">{cur.detail}</span>}
+        <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true" className={`shrink-0 text-muted transition-transform duration-200 ease-standard ${open ? "rotate-180" : ""}`}>
           <path d="m2.2 4.3 3.8 3.8 3.8-3.8" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
         </svg>
       </button>
       {open && (
         <div
           id={id} role="menu" aria-label="Floor" onKeyDown={onMenuKey}
-          className="absolute right-0 top-[calc(100%+4px)] z-[110] flex min-w-[300px] max-w-[calc(100vw-32px)] flex-col rounded-8 border border-purple bg-white py-1 text-left font-brand text-[13px] text-ink shadow-[0_12px_32px_rgba(35,30,51,0.16)]"
+          className="absolute left-0 top-[calc(100%+6px)] z-[110] flex w-[300px] max-w-[calc(100vw-32px)] origin-top-left animate-[menu-in_120ms_ease-out] flex-col rounded-8 border border-hairline bg-white p-1 text-left font-brand text-[13px] text-ink shadow-[0_12px_32px_rgba(35,30,51,0.16)]"
         >
           {entries.map((e, i) => {
             const on = e.id === floor;
-            // The private floors are set apart from the orgs.
-            const first = i > 0 && !entries[i - 1].role !== !e.role;
+            const parts = floorParts(e.id);
+            // A heading over each group: the person's orgs, then the developer floors.
+            const heading = i === 0 ? "Your floors" : !entries[i - 1].role !== !e.role ? "Developer" : null;
             return (
-              <button
-                key={e.id} type="button" role="menuitemradio" aria-checked={on} tabIndex={-1} onClick={() => void choose(e)}
-                className={`flex items-center gap-2.5 whitespace-nowrap px-3 py-2 text-left outline-none hover:bg-pale-purple focus-visible:bg-pale-purple ${first ? "mt-1 border-t border-hairline pt-2.5" : ""}`}
-              >
-                <span aria-hidden="true" className={`h-2 w-2 shrink-0 rounded-full ${on ? "bg-purple" : "bg-transparent"}`} />
-                <span className={`flex-1 ${on ? "font-semibold text-purple" : ""}`}>{e.label}</span>
-                {e.notConnected && <span className="rounded-pill bg-[#F5F5F5] px-2 text-xs font-semibold text-muted">Not connected</span>}
-                {e.role && <span className="text-xs text-muted">{e.role}</span>}
-              </button>
+              <Fragment key={e.id}>
+                {heading && (
+                  <div role="presentation" className={`pb-1 pl-8 pr-2 text-[11px] font-semibold uppercase tracking-[0.06em] text-muted ${i > 0 ? "mt-1 border-t border-hairline pt-2.5" : "pt-1.5"}`}>{heading}</div>
+                )}
+                <button
+                  type="button" role="menuitemradio" aria-checked={on} tabIndex={-1} onClick={() => void choose(e)}
+                  className={`flex items-center gap-2 rounded-4 px-2 py-1.5 text-left outline-none hover:bg-pale-purple focus-visible:bg-pale-purple ${on ? "bg-[var(--surface-tint)]" : ""}`}
+                >
+                  <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true" className={`shrink-0 text-purple ${on ? "" : "invisible"}`}>
+                    <path d="m3.5 8.25 3 3 6-6.5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+                  </svg>
+                  <span className="flex min-w-0 flex-1 flex-col">
+                    <span className="flex min-w-0 items-center gap-1.5">
+                      <span className={`truncate font-semibold ${on ? "text-purple" : ""}`}>{parts.name}</span>
+                      {e.notConnected && (
+                        <span className="shrink-0 rounded-pill bg-[#F5F5F5] px-1.5 text-[11px] font-semibold text-muted" title="This org has no Genesys token yet">Not connected</span>
+                      )}
+                    </span>
+                    <span className="truncate text-xs text-muted">
+                      {e.role ? `${parts.detail} · ${e.role}` : parts.blurb}
+                    </span>
+                  </span>
+                </button>
+              </Fragment>
             );
           })}
         </div>
@@ -97,3 +116,12 @@ export function FloorSwitcher({ floor, orgs, canPrivateFloors, onChoose }: Props
     </div>
   );
 }
+
+/** A floor's name, its region (orgs) and a line on what it is (private floors). */
+function floorParts(floor: FloorChoice): { name: string; detail: string | null; blurb: string } {
+  if (floor === "sim") return { name: "Simulator", detail: null, blurb: "Invented activity on the real teams" };
+  if (floor === "demo") return { name: "Demo floor", detail: null, blurb: "Invented people, cued by you" };
+  const o = orgOf(floor);
+  return { name: o.name, detail: o.region, blurb: o.region };
+}
+

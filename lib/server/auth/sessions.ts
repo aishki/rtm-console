@@ -87,7 +87,7 @@ export async function resolveSession(row: SessionRow, deps: ResolveDeps, now: Da
   if (!orgs) return { denied: "no-access" };
   // Their own role: the highest one (Admins and Senior Leaders hold the same role on every org).
   const real = orgs.find(o => o.org === defaultOrg(orgs))!;
-  const { floor, reset } = resolveFloor(row.floor, orgs, real.role, deps.privateExists);
+  const { floor, reset } = resolveFloor(row.floor, orgs, deps.lists.devs.has(row.domainId), deps.privateExists);
   if (reset) {
     try { await deps.sessions.setSessionFloor(row.hash, null); } catch (e) {
       console.warn(`Could not clear a session's floor choice: ${e instanceof Error ? e.name : "unknown error"}`);

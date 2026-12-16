@@ -2,7 +2,7 @@
 
 import { useDeferredValue, useMemo, useState } from "react";
 import { clock, splitAgent } from "@/lib/engine/format";
-import { api, attempt, download } from "@/lib/client/api";
+import { download } from "@/lib/client/api";
 import { usePerms } from "@/lib/client/hooks";
 import { useLedgerPage } from "@/lib/client/useLedgerPage";
 import { ledgerTotals } from "@/lib/ledgerAgg";
@@ -78,7 +78,6 @@ function StageMix({ byStage }: { byStage: { stage: Stage; count: number }[] }) {
 export default function LedgerPage() {
   const perms = usePerms();
   const ledgerAgg = useConsole(s => s.ledgerAgg);
-  const toast = useConsole(s => s.toast);
   const [stage, setStage] = useState<Stage | "">("");
   const [query, setQuery] = useState("");
   const [queues, setQueues] = useState<string[]>([]);
@@ -102,11 +101,6 @@ export default function LedgerPage() {
     return { kpis, byStage: STAGE_ORDER.map(s => ({ stage: s, count: byStage[s] })), total };
   }, [ledgerAgg]);
   const matching = page?.matching ?? 0;
-  const ackAll = async () => {
-    const res = await attempt(api.ackAll());
-    if (res) toast("info", "Bulk acknowledge", `${res.count} open instance(s) acknowledged across the span.`);
-  };
-
   return (
     <section className="flex flex-col gap-5">
       <div className="flex flex-wrap items-end gap-4">
@@ -118,7 +112,6 @@ export default function LedgerPage() {
             {filtering ? `Export ${matching} filtered` : "Export CSV"}
           </PurpleButton>
         )}
-        {perms?.ackAll && <PurpleButton onClick={ackAll}>Acknowledge all open</PurpleButton>}
       </div>
       <div className="grid grid-cols-[repeat(auto-fit,minmax(170px,1fr))] gap-4">
         {kpis.map(k => <KpiTile key={k.label} kpi={k} />)}

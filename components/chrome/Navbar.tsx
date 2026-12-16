@@ -1,25 +1,20 @@
 "use client";
 
 import Link from "next/link";
-import { ROLE_LABEL } from "@/lib/engine/rules";
 import { useOpenCounts, usePerms } from "@/lib/client/hooks";
-import { useConsole } from "@/lib/client/store";
 import { TABS } from "@/lib/ui/palette";
 import type { TabId } from "@/lib/types";
 import { CarelonLogo, CarelonMark, RtmMark, carelonClearSpace } from "@/components/ui/LogoLockup";
+import { ProfileMenu } from "./ProfileMenu";
+import { ShiftClock } from "./ShiftClock";
 
 const LOGO_HEIGHT = 22;
 
-/** Sticky white bar: logos, RTM mark and product name, role-filtered tabs with badges, viewer chip. */
+/** Sticky white bar: logos, RTM mark and product name, role-filtered tabs with badges, shift clock, and the signed-in person's account menu (Sign out). */
 export function Navbar({ current }: { current: TabId | undefined }) {
-  const view = useConsole(s => s.view);
-  const who = useConsole(s => s.viewerName);
   const perms = usePerms();
   const { openInstances, openInvestigations } = useOpenCounts();
   const tabs = TABS.filter(t => perms?.tabs.includes(t.id));
-  // An agent's name arrives with their own record, a moment after the view.
-  const name = view ? who ?? (view.role === "admin" ? "WFM Admin" : view.role === "senior" ? "Senior Leader" : "") : "";
-  const initials = name.split(" ").map(w => w[0]).join("").slice(0, 2).toUpperCase();
 
   return (
     <div className="flex flex-wrap items-center gap-x-7 px-4 shadow-[inset_0_-1px_0_var(--border-hairline)] sm:px-8">
@@ -63,11 +58,9 @@ export function Navbar({ current }: { current: TabId | undefined }) {
       </nav>
 
       <div className="order-2 ml-auto flex h-16 shrink-0 items-center gap-3 sm:h-[81px]">
-        <div className="flex h-10 w-10 items-center justify-center rounded-30 bg-primary-300 text-sm font-semibold text-purple">{initials}</div>
-        <div className="hidden flex-col gap-0.5 w560:flex">
-          <span className="whitespace-nowrap text-sm font-semibold">{name}</span>
-          <span className="whitespace-nowrap text-xs text-muted">{view ? ROLE_LABEL[view.role] : ""}</span>
-        </div>
+        <ShiftClock />
+        <span aria-hidden="true" className="hidden h-8 w-px bg-hairline sm:block" />
+        <ProfileMenu />
       </div>
     </div>
   );
