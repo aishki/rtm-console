@@ -26,6 +26,8 @@ export interface CgsOne {
   members(): Promise<Members>;
   /** Logs first, then adds. "already" when the Domain ID is a member. Throws AccessLogError (nothing changed) or AccessApplyError (logged, not applied). */
   grant(role: AccessRole, domainId: string, by: string): Promise<"granted" | "already">;
+  /** As grant, for many people at once: a log row each, then one write. Answers the Domain IDs it added (members and repeats are left out). */
+  grantMany(role: AccessRole, domainIds: string[], by: string): Promise<string[]>;
   /** Logs first, then removes every spelling. "absent" when it was not a member. Throws as grant does. */
   revoke(role: AccessRole, domainId: string, by: string): Promise<"revoked" | "absent">;
   /** RTM's rows only, newest first. */
@@ -87,6 +89,13 @@ export function spellingsOf(raw: unknown[], id: string): string[] {
 
 const invalid = () => new Error("invalid Domain ID");
 
+/** The valid, unique Domain IDs in `raw` that are not among the `stored` members. Throws when any is not a Domain ID. */
+export function newMembers(raw: string[], stored: unknown[]): string[] {
+  if (raw.some(id => !normalizeDomainId(id))) throw invalid();
+  const have = new Set(normaliseMembers(stored));
+  return normaliseMembers(raw).filter(id => !have.has(id));
+}
+
 class MongoCgsOne implements CgsOne {
   constructor(private readonly client: MongoClient) {}
 
@@ -113,26 +122,30 @@ class MongoCgsOne implements CgsOne {
     return out;
   }
 
-  private async log(action: "grant" | "revoke", role: AccessRole, id: string, by: string) {
+  private async log(action: "grant" | "revoke", role: AccessRole, ids: string[], by: string) {
+    const approvedAt = new Date();
     try {
-      await this.col(COLLECTIONS.log).insertOne({
+      await this.col(COLLECTIONS.log).insertMany(ids.map(id => ({
         app: LOG_APP, action, role: GROUP[role], targetDomainId: id,
-        approvedBy: by, approvedAt: new Date(), previousRole: null,
-      });
+        approvedBy: by, approvedAt, previousRole: null,
+      })));
     } catch (e) {
       throw new AccessLogError(e);
     }
   }
 
   async grant(role: AccessRole, raw: string, by: string): Promise<"granted" | "already"> {
+    return (await this.grantMany(role, [raw], by)).length ? "granted" : "already";
+  }
+
+  async grantMany(role: AccessRole, raw: string[], by: string): Promise<string[]> {
     const approver = checkChange(role, by);
-    const id = normalizeDomainId(raw);
-    if (!id) throw invalid();
-    if (normaliseMembers(await this.stored(role)).includes(id)) return "already";
-    await this.log("grant", role, id, approver);
+    const ids = newMembers(raw, await this.stored(role));
+    if (ids.length === 0) return [];
+    await this.log("grant", role, ids, approver);
     const add = () => this.col(COLLECTIONS.groups).updateOne(
       { name: { $eq: GROUP[role] } },
-      { $addToSet: { members: id }, $setOnInsert: { createdAt: new Date() }, $set: { updatedAt: new Date() } },
+      { $addToSet: { members: { $each: ids } }, $setOnInsert: { createdAt: new Date() }, $set: { updatedAt: new Date() } },
       { upsert: true },
     );
     let res;
@@ -147,7 +160,7 @@ class MongoCgsOne implements CgsOne {
     } catch (e) {
       throw new AccessApplyError(e);
     }
-    return res.modifiedCount === 0 && res.upsertedCount === 0 ? "already" : "granted";
+    return res.modifiedCount === 0 && res.upsertedCount === 0 ? [] : ids;
   }
 
   async revoke(role: AccessRole, raw: string, by: string): Promise<"revoked" | "absent"> {
@@ -156,7 +169,7 @@ class MongoCgsOne implements CgsOne {
     if (!id) throw invalid();
     const spellings = spellingsOf(await this.stored(role), id);
     if (spellings.length === 0) return "absent";
-    await this.log("revoke", role, id, approver);
+    await this.log("revoke", role, [id], approver);
     try {
       await this.col(COLLECTIONS.groups).updateOne(
         { name: { $eq: GROUP[role] } },

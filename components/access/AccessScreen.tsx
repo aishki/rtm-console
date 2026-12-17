@@ -5,6 +5,7 @@ import type { AccessPage, Person } from "@/lib/server/auth/access";
 import type { AccessRole } from "@/lib/server/auth/cgsone";
 import { api } from "@/lib/client/api";
 import { ACCESS_ROLE_ORDER, HISTORY_UNAVAILABLE, LOCKED_NOTE, ROLE_LABEL, SETTINGS_NOTE, canRemove, historyLine, nameOrId, whenText } from "@/lib/client/accessText";
+import { AccessImportDialog } from "@/components/access/AccessImportDialog";
 import { PurpleButton } from "@/components/ui/buttons";
 import { PageTitle } from "@/components/ui/primitives";
 import { Select, type SelectOption } from "@/components/ui/Select";
@@ -28,6 +29,7 @@ export function AccessScreen() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [adding, setAdding] = useState(false);
+  const [importing, setImporting] = useState(false);
   const [id, setId] = useState("");
   const [role, setRole] = useState<AccessRole>("agent");
   const [confirming, setConfirming] = useState<string | null>(null);
@@ -109,6 +111,7 @@ export function AccessScreen() {
         <PageTitle eyebrow="Admin" title="Access" />
         <div className="flex items-center gap-3">
           <span className="rounded-20 bg-tint px-3 py-1 text-sm font-medium text-purple-900">{editable ? "Managed in CGS One" : "Managed in server settings"}</span>
+          {editable && <PurpleButton variant="outline" disabled={locked || busy} title={locked ? LOCKED_NOTE : undefined} onClick={() => { setError(null); setImporting(true); }}>Import CSV</PurpleButton>}
           {editable && !adding && <PurpleButton disabled={locked} title={locked ? LOCKED_NOTE : undefined} onClick={() => { setError(null); setAdding(true); }}>Add person</PurpleButton>}
         </div>
       </div>
@@ -128,6 +131,7 @@ export function AccessScreen() {
           <PurpleButton variant="outline" disabled={busy} onClick={() => { setAdding(false); setId(""); setError(null); }}>Cancel</PurpleButton>
         </form>
       )}
+      {editable && !locked && importing && <AccessImportDialog page={view} onPage={setView} onClose={() => setImporting(false)} />}
       {error && <p role="alert" className="m-0 text-base text-[#B00830]">{error}</p>}
       <p className="m-0 text-base text-strong">Only the people on these lists can sign in, and the list sets their role. Managers, Team Leads and Agents must also be on a Genesys floor, which gives them their team.</p>
       {LISTS.map(l => <div key={l.role}>{list(l.title, l.role, view[l.key])}</div>)}

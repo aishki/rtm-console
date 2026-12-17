@@ -1,6 +1,6 @@
 import { normalizeDomainId } from "./domainId";
 import {
-  ACCESS_ROLES, AccessApplyError, AccessLogError, FIELD, GROUP, LOG_APP, type Members, checkChange, checkLimit, normaliseMembers, roleOfGroup, spellingsOf,
+  ACCESS_ROLES, AccessApplyError, AccessLogError, FIELD, GROUP, LOG_APP, type Members, checkChange, checkLimit, newMembers, normaliseMembers, roleOfGroup, spellingsOf,
   type AccessRole, type CgsOne, type GrantRow,
 } from "./cgsone";
 
@@ -68,13 +68,16 @@ export function fakeCgsOne(seed: FakeOneSeed = {}): FakeCgsOne {
       return out;
     },
     async grant(role, raw, by) {
+      return (await fake.grantMany(role, [raw], by)).length ? "granted" : "already";
+    },
+    async grantMany(role, raw, by) {
       check();
       const approver = checkChange(role, by);
-      const id = need(raw);
-      if (normaliseMembers(stored[role]).includes(id)) return "already";
-      record("grant", role, id, approver);
-      apply(() => { stored[role].push(id); });
-      return "granted";
+      const ids = newMembers(raw, stored[role]);
+      if (ids.length === 0) return [];
+      for (const id of ids) record("grant", role, id, approver);
+      apply(() => { stored[role].push(...ids); });
+      return ids;
     },
     async revoke(role, raw, by) {
       check();

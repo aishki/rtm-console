@@ -4,6 +4,9 @@ import { normalizeDomainId } from "./domainId";
 import { accessLock } from "./accessLock";
 import { fallbackAdmins } from "./fallback";
 import type { Me } from "./sessions";
+import { groupRole } from "@/lib/engine/identity";
+import { ROLE_LABEL } from "@/lib/client/accessText";
+import { type PlanRow, parseAccessCsv, planImport } from "@/lib/access/csvImport";
 
 // The five access groups (the pilot: Admins, Senior Leaders, Managers, Team Leads, agents) and the developers (rtmdevs) as
 // last read from CGSONE, kept in memory so every sign-in and request stays synchronous.
@@ -168,12 +171,12 @@ async function namesFor(ids: Iterable<string>, auth: CgsAuth | null): Promise<Ma
  * Managers, Team Leads and agents, with names, and RTM's last 100 changes, newest first. When the history cannot be read the lists still come (from the
  * in-memory copy) with `history: []` and `historyUnavailable: true`.
  */
-export async function accessView(deps: AccessDeps, adjust?: Adjust): Promise<AccessView> {
+export async function accessView(deps: AccessDeps, adjust: Adjust[] = []): Promise<AccessView> {
   const copy = accessCopy();
   const sets = Object.fromEntries(ACCESS_ROLES.map(r => [r, new Set(copy[FIELD[r]])])) as Record<AccessRole, Set<string>>;
-  if (adjust) {
-    if (adjust.op === "grant") sets[adjust.role].add(adjust.id);
-    else sets[adjust.role].delete(adjust.id);
+  for (const a of adjust) {
+    if (a.op === "grant") sets[a.role].add(a.id);
+    else sets[a.role].delete(a.id);
   }
   const fallback = [...fallbackAdmins()];
   // An ID in both shows once, as from settings: it cannot be removed on the screen.
@@ -269,12 +272,8 @@ async function applyChange(
     }
   } catch (e) {
     if (e instanceof AccessLogError) return { status: 500, error: LOG_FAILED_TEXT };
-    // Names and messages of errors only: never the Domain IDs involved. A failed write's cause by name and code only, as a
-    // database message can quote the document.
     if (e instanceof AccessApplyError) {
-      const c = e.cause as { name?: unknown; code?: unknown } | undefined;
-      const cause = c && typeof c.name === "string" ? ` (${c.name}${typeof c.code === "number" ? ` ${c.code}` : ""})` : "";
-      console.error(`An access ${op} was logged in CGSONE but its membership write failed, so it was not applied: ${errorText(e)}${cause}`);
+      logNotApplied(op, e);
       state().gen++;
       await refreshAccess(cgs);
       return { status: 500, error: APPLY_UNCERTAIN_TEXT };
@@ -283,11 +282,104 @@ async function applyChange(
     return { status: 503, error: CHANGE_UNREACHABLE_TEXT };
   }
 
+  return { status: 200, lists: await viewAfter([{ op, role, id }], { ...deps, cgs }) };
+}
+
+/** Names and messages of errors only: never the Domain IDs involved. The cause by name and code only, as a database message can quote the document. */
+function logNotApplied(op: "grant" | "revoke", e: AccessApplyError): void {
+  const c = e.cause as { name?: unknown; code?: unknown } | undefined;
+  const cause = c && typeof c.name === "string" ? ` (${c.name}${typeof c.code === "number" ? ` ${c.code}` : ""})` : "";
+  console.error(`An access ${op} was logged in CGSONE but its membership write failed, so it was not applied: ${errorText(e)}${cause}`);
+}
+
+/** The lists after changes. Sign-ins see them now, not at the next minute's refresh. If the re-read fails twice, the cached lists come with the changes laid over (the next good refresh replaces them). */
+async function viewAfter(changes: Adjust[], deps: AccessDeps & { cgs: CgsOne }): Promise<AccessView> {
   state().gen++;
-  // Sign-ins see the change now, not at the next minute's refresh. If the re-read fails twice, the Admin still sees their
-  // change: the cached lists with it laid over (the next good refresh replaces them).
-  const refreshed = (await refreshAccess(cgs)) || (await refreshAccess(cgs));
-  return { status: 200, lists: await accessView(deps, refreshed ? undefined : { op, role, id }) };
+  const refreshed = (await refreshAccess(deps.cgs)) || (await refreshAccess(deps.cgs));
+  return accessView(deps, refreshed ? [] : changes);
+}
+
+// ---- Importing many people from a CSV file (the rules for each row are in lib/access/csvImport.ts).
+
+/** What happened to one row of an imported file. `role` is its label, or as typed when it is not a role. */
+export interface ImportRow { line: number; domainId: string; role: string; outcome: "added" | "skipped" | "rejected" | "failed"; reason?: string }
+export interface ImportPage { rows: ImportRow[]; page: AccessPage }
+
+/** The IDs that are active CGSAuth associates, at most 10 lookups at once. Throws when CGSAuth fails: an import must not guess. */
+async function activeAssociates(ids: string[], auth: CgsAuth): Promise<Set<string>> {
+  const active = new Set<string>();
+  let next = 0;
+  const worker = async () => {
+    while (next < ids.length) {
+      const id = ids[next++];
+      if (await auth.associate(id)) active.add(id);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(NAME_LOOKUPS, ids.length) }, worker));
+  return active;
+}
+
+/**
+ * /api/access/import for a signed-in person: adds everyone in the file who holds no role yet, under the same gate as adding
+ * one person. Nobody's existing role is changed. Rows that cannot be added are answered with why; the rest still go ahead.
+ */
+export async function importRequest(me: Me, text: string, deps: AccessDeps): Promise<{ status: number; body: ImportPage | { error: string } }> {
+  const refuse = (status: number, error: string) => ({ status, body: { error } });
+  const gate = await accessGate(me, deps);
+  if (gate) return gate;
+  if (!mayChangeAccess(me)) return refuse(403, ACCESS_LOCKED_TEXT);
+  const { cgs, cgsAuth } = deps;
+  if (!cgs) return refuse(503, SETTINGS_TEXT);
+  if (!cgsAuth) return refuse(503, CHANGE_UNREACHABLE_TEXT);
+  const file = parseAccessCsv(text);
+  if (!file.ok) return refuse(400, file.error);
+
+  const unreachable = (e: unknown) => {
+    console.error(`An access import failed before any change: ${errorText(e)}`);
+    return refuse(503, CHANGE_UNREACHABLE_TEXT);
+  };
+  let active: Set<string>;
+  try {
+    // Before the queue, so a long file does not hold up other changes.
+    active = await activeAssociates(planImport(file.rows, () => null).filter(r => r.outcome === "ready").map(r => r.domainId), cgsAuth);
+  } catch (e) { return unreachable(e); }
+
+  return oneAtATime(async () => {
+    let plan: PlanRow[];
+    try {
+      const m = await cgs.members();
+      const lists = {
+        admins: new Set([...m.admins, ...fallbackAdmins()]), seniors: new Set(m.seniors), mgrs: new Set(m.mgrs), tls: new Set(m.tls), agents: new Set(m.agents),
+      };
+      plan = planImport(file.rows, id => groupRole(id, lists));
+    } catch (e) { return unreachable(e); }
+
+    const failed = new Map<AccessRole, string>();
+    const changes: Adjust[] = [];
+    for (const role of ACCESS_ROLES) {
+      const ids = plan.filter(r => r.outcome === "ready" && r.role === role && active.has(r.domainId)).map(r => r.domainId);
+      if (ids.length === 0) continue;
+      try {
+        for (const id of await cgs.grantMany(role, ids, me.domainId)) changes.push({ op: "grant", role, id });
+      } catch (e) {
+        if (e instanceof AccessApplyError) logNotApplied("grant", e);
+        else console.error(`An access import could not add one role: ${errorText(e)}`);
+        failed.set(role, e instanceof AccessApplyError ? APPLY_UNCERTAIN_TEXT : e instanceof AccessLogError ? LOG_FAILED_TEXT : CHANGE_UNREACHABLE_TEXT);
+      }
+    }
+
+    const added = new Set(changes.map(c => c.id));
+    const rows = plan.map((r): ImportRow => {
+      if (r.outcome !== "ready") return r;
+      const base = { line: r.line, domainId: r.domainId, role: ROLE_LABEL[r.role] };
+      if (!active.has(r.domainId)) return { ...base, outcome: "rejected", reason: NOT_ASSOCIATE_TEXT };
+      const error = failed.get(r.role);
+      if (error) return { ...base, outcome: "failed", reason: error };
+      return added.has(r.domainId) ? { ...base, outcome: "added" } : { ...base, outcome: "skipped", reason: alreadyText(r.role) };
+    });
+    const lists = changes.length || failed.size ? await viewAfter(changes, { ...deps, cgs }) : await accessView(deps);
+    return { status: 200, body: { rows, page: { ...lists, canChange: mayChangeAccess(me) } } };
+  });
 }
 
 /** Whether `me` (a developer) may add and remove people: every developer, or while access is locked only the named managers (accessLock). */
@@ -300,19 +392,25 @@ export function mayChangeAccess(me: Me): boolean {
 export type AccessPage = AccessView & { canChange: boolean };
 
 /**
- * /api/access for a signed-in person: developers (rtmdevs) only, whatever their role or the role they view as. Until the groups
- * have been read nobody is known to be one, so the first request reads them (503 when CGSONE cannot be reached).
+ * Who may use /api/access: developers (rtmdevs) only, whatever their role or the role they view as. Until the groups have been
+ * read nobody is known to be one, so the first request reads them (503 when CGSONE cannot be reached). Null: let them in.
  */
+async function accessGate(me: Me, deps: AccessDeps): Promise<{ status: number; body: { error: string } } | null> {
+  // Nothing read yet (a failed first read at boot, say): try now rather than refuse everyone, or show empty lists.
+  // During an outage the screen keeps working from the last good copy; with no copy at all there is nothing true to show.
+  if (deps.cgs && !accessCopy().loadedAt && !(await refreshAccess(deps.cgs))) return { status: 503, body: { error: VIEW_UNREACHABLE_TEXT } };
+  return isDev(me.domainId) ? null : { status: 403, body: { error: DEVS_ONLY_TEXT } };
+}
+
+/** /api/access for a signed-in person: the lists, or one person added or removed. */
 export async function accessRequest(
   method: "GET" | "POST" | "DELETE",
   me: Me,
   body: Record<string, unknown>,
   deps: AccessDeps,
 ): Promise<{ status: number; body: AccessPage | { error: string } }> {
-  // Nothing read yet (a failed first read at boot, say): try now rather than refuse everyone, or show empty lists.
-  // During an outage the screen keeps working from the last good copy; with no copy at all there is nothing true to show.
-  if (deps.cgs && !accessCopy().loadedAt && !(await refreshAccess(deps.cgs))) return { status: 503, body: { error: VIEW_UNREACHABLE_TEXT } };
-  if (!isDev(me.domainId)) return { status: 403, body: { error: DEVS_ONLY_TEXT } };
+  const gate = await accessGate(me, deps);
+  if (gate) return gate;
   if (method === "GET") {
     return { status: 200, body: { ...(await accessView(deps)), canChange: mayChangeAccess(me) } };
   }

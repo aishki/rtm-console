@@ -12,21 +12,26 @@ export const csvUid = (name: string): string => `csv:${name}`;
 
 export interface ReplayEvent { agent: string; state: AgentState; team: string; abs: number; t: number; /** The call this status ended was transferred (set on the row that leaves On Call). */ transferred?: boolean }
 
-export function parseCSV(text: string): string[][] {
-  const rows: string[][] = [];
-  let row: string[] = [], f = "", inQ = false;
-  const endRow = () => { row.push(f); f = ""; if (row.length > 1 || row[0] !== "") rows.push(row); row = []; };
+/** Every non-blank record, with the line of the file it starts on (line 1 is the header's). */
+export function parseCSVLines(text: string): { line: number; cells: string[] }[] {
+  const rows: { line: number; cells: string[] }[] = [];
+  let row: string[] = [], f = "", inQ = false, line = 1, start = 1;
+  const endRow = () => { row.push(f); f = ""; if (row.length > 1 || row[0] !== "") rows.push({ line: start, cells: row }); row = []; };
   for (let i = 0; i < text.length; i++) {
     const c = text[i];
+    const newline = c === "\n" || (c === "\r" && text[i + 1] !== "\n");
+    if (newline) line++;
     if (inQ) { if (c === '"') { if (text[i + 1] === '"') { f += '"'; i++; } else inQ = false; } else f += c; }
     else if (c === '"') inQ = true;
     else if (c === ",") { row.push(f); f = ""; }
-    else if (c === "\n" || c === "\r") { if (c === "\r" && text[i + 1] === "\n") i++; endRow(); }
-    else f += c;
+    else if (newline) { endRow(); start = line; }
+    else if (c !== "\r") f += c;
   }
   if (f !== "" || row.length) endRow();
   return rows;
 }
+
+export const parseCSV = (text: string): string[][] => parseCSVLines(text).map(r => r.cells);
 
 /** Best guess of the console state for a Gencloud status or presence name. */
 export function guessState(status: string): AgentState {
