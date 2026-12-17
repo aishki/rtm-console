@@ -1,0 +1,87 @@
+import { execSync } from "node:child_process";
+import { statSync } from "node:fs";
+import { ORGS, type OrgId } from "@/lib/orgs";
+import type { DbStats, WriteStats } from "@/lib/store/store";
+import { orgRuntime } from "./runtime";
+import { store } from "./store";
+import { streamCounts } from "./streamCount";
+import { genesysToken, tokenFile } from "./tokenStore";
+
+/** One Genesys org's feed, as the Developer area's Feeds & tokens section shows it. */
+export interface OrgStatus {
+  org: OrgId; name: string; region: string;
+  /** A token is kept (pasted, or seeded from the env variable). */
+  token: boolean;
+  /** When a token was last pasted on this server; null when only the env variable seeds it. */
+  tokenSavedAt: string | null;
+  /** The org's floor is running. */
+  running: boolean;
+  feed: string | null;
+  /** Seconds since the feed last said anything. */
+  staleFor: number;
+  agentsLoading: boolean;
+  agents: number;
+  /** Today's call-outs on the floor, still open and acknowledged. */
+  open: number;
+  acked: number;
+}
+
+/** What the Developer area reads about this server. Never holds a token or secret. */
+export interface DevStatus {
+  at: string;
+  server: { startedAt: string; rssMb: number; heapMb: number; node: string; commit: string | null; store: "memory" | "postgres" };
+  orgs: OrgStatus[];
+  /** Browser streams; `sent` is bytes written to them per Eastern day, last 7 days, since this process started. */
+  streams: { open: number; opened: number; sent: { day: string; bytes: number }[] };
+  writes: WriteStats | null;
+  db: DbStats | null;
+  /** Why the database figures are missing, when reading them failed. */
+  dbError: string | null;
+}
+
+let commit: string | null | undefined;
+/** The checked-out commit, read once. Null when this is not a git checkout. */
+function headCommit(): string | null {
+  if (commit === undefined) {
+    try { commit = execSync("git rev-parse --short HEAD", { stdio: ["ignore", "pipe", "ignore"], timeout: 2000 }).toString().trim() || null; } catch { commit = null; }
+  }
+  return commit;
+}
+
+function savedAt(org: OrgId): string | null {
+  try { return statSync(tokenFile(org)).mtime.toISOString(); } catch { return null; }
+}
+
+export function orgStatus(org: OrgId): OrgStatus {
+  const o = ORGS.find(x => x.id === org)!;
+  const rt = orgRuntime(org);
+  const S = rt?.engine.S;
+  let open = 0, acked = 0;
+  for (const r of S?.ledger ?? []) if (r.status === "open") open++; else acked++;
+  return {
+    org, name: o.name, region: o.region, token: !!genesysToken(org), tokenSavedAt: savedAt(org),
+    running: !!rt, feed: rt?.feed.kind ?? null, staleFor: S?.staleFor ?? 0, agentsLoading: S?.agentsLoading ?? false,
+    agents: S?.agents.length ?? 0, open, acked,
+  };
+}
+
+export async function devStatus(now = new Date()): Promise<DevStatus> {
+  const s = store();
+  const mem = process.memoryUsage();
+  let db: DbStats | null = null, dbError: string | null = null;
+  if (s.dbStats) {
+    try { db = await s.dbStats(); } catch (e) { dbError = e instanceof Error ? e.message : "The database could not be read."; }
+  }
+  return {
+    at: now.toISOString(),
+    server: {
+      startedAt: new Date(now.getTime() - process.uptime() * 1000).toISOString(),
+      rssMb: Math.round(mem.rss / 2 ** 20), heapMb: Math.round(mem.heapUsed / 2 ** 20),
+      node: process.version, commit: headCommit(), store: s.kind,
+    },
+    orgs: ORGS.map(o => orgStatus(o.id)),
+    streams: streamCounts(),
+    writes: s.writeStats?.() ?? null,
+    db, dbError,
+  };
+}

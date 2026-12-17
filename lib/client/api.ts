@@ -6,12 +6,16 @@ import type { OrgId } from "@/lib/orgs";
 import type { AgentState, FeedKind, FloorChoice, Incident, InitMsg, Instance, InvAction, Place, QueueMapResult, ReplayMeta, Role, Rule, RuleOverride, View } from "@/lib/types";
 import type { AccessRole } from "@/lib/server/auth/cgsone";
 import type { AccessPage, ImportPage, ImportPreview } from "@/lib/server/auth/access";
+import type { DevStatus } from "@/lib/server/devStatus";
 import type { OverridePatch } from "@/lib/engine/overrides";
 import type { RowsPage } from "@/lib/server/ledgerPage";
 import { type ListFilter, withFilter } from "@/lib/listFilters";
 import { pauseAlerts } from "./alerts";
 import { deniedOf } from "./signIn";
 import { connect, denied, disconnect, loadFloor, toSignIn, useConsole } from "./store";
+
+/** What /api/admin/token answers when it keeps a token: whose it is, and the queues it can watch. */
+export interface TokenSaved { ok: true; who: string | null; genesysOrg: string | null; queues: number; forbidden?: number }
 
 /** A refusal from the API. `details` lists every problem when the server found several. */
 export class ApiError extends Error {
@@ -66,6 +70,18 @@ export const api = {
   importAccess: (file: File) => call<ImportPage>("/api/access/import", { method: "POST", body: fileForm(file) }),
   /** What that import would do to each row, checked against the roster. Changes nothing. */
   previewAccess: (file: File) => call<ImportPreview>("/api/access/import/preview", { method: "POST", body: fileForm(file) }),
+  /** Developers only: this server's feeds, tokens, streams, write queue and database (the Developer area). */
+  devStatus: () => call<DevStatus>("/api/dev/status"),
+  /**
+   * Save a Genesys bearer token for one org; its live feed reconnects with it. Needs the admin secret. Not through
+   * call(): a wrong secret answers 401, which must not send the developer to sign-in.
+   */
+  async saveToken(org: OrgId, secret: string, token: string): Promise<TokenSaved> {
+    const res = await fetch("/api/admin/token", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ secret, token, org }) });
+    const j = (await res.json().catch(() => ({}))) as Partial<TokenSaved> & { error?: string };
+    if (!res.ok || !j.ok) throw new ApiError(j.error ?? `Request failed (${res.status}).`);
+    return j as TokenSaved;
+  },
   /** Dev "View as": switch role or person, then re-open the stream for the new span. */
   async setView(role: Role, who: string | null) {
     const { view } = await post<{ view: View }>("/api/session", { role, who });

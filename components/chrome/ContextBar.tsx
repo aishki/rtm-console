@@ -75,7 +75,6 @@ export function ContextBar() {
   const isReplay = useConsole(s => s.mode === "replay");
   const toast = useConsole(s => s.toast);
   const perms = usePerms();
-  const feed = useFeedPill();
   // The dev bar's switch can mute alerts the browser allows; without the dev bar it is always on.
   const permission = useAlertState();
   const desktopOn = useDevSettings(s => s.desktop);
@@ -112,10 +111,26 @@ export function ContextBar() {
       )}
       <span aria-hidden="true" className="hidden h-5 w-px shrink-0 bg-hairline md:block" />
       <div className="min-w-[48px] shrink sm:min-w-[96px]"><HeaderFloorSwitcher /></div>
-      <div className={`inline-flex h-8 min-w-0 items-center gap-2 rounded-pill px-3.5 text-[13px] font-semibold max-md:shrink-0`} style={{ background: feed.bg, color: feed.fg }} title={feed.text}>
-        <span className={`h-2 w-2 shrink-0 rounded-full ${"pulse" in feed && feed.pulse ? "animate-pulse" : ""}`} style={{ background: feed.dot }} />
-        <span className="hidden truncate md:inline">{feed.text}</span>
-      </div>
+      <FeedPill />
+    </div>
+  );
+}
+
+/** Dark stand-ins for the pill's light colours: the brand purple is too deep to read on the Developer area's black. */
+const DARK_DOT: Record<string, string> = { "#5009B5": "#a98bff", "#929299": "#8d84a6" };
+
+/**
+ * The feed pill: which feed the floor runs on and whether it is answering. In the header's context row on the floor,
+ * and at the top of the Developer Overview (dark), where that row is hidden.
+ */
+export function FeedPill({ dark = false, className = "" }: { dark?: boolean; className?: string }) {
+  const feed = useFeedPill();
+  const dot = dark ? DARK_DOT[feed.dot] ?? feed.dot : feed.dot;
+  const style = dark ? { background: `${dot}1f`, color: dot, boxShadow: `inset 0 0 0 1px ${dot}40` } : { background: feed.bg, color: feed.fg };
+  return (
+    <div className={`inline-flex h-8 min-w-0 items-center gap-2 rounded-pill px-3.5 text-[13px] font-semibold max-md:shrink-0 ${className}`} style={style} title={feed.text}>
+      <span className={`h-2 w-2 shrink-0 rounded-full ${"pulse" in feed && feed.pulse ? "animate-pulse" : ""}`} style={{ background: dot }} />
+      <span className={`truncate ${dark ? "" : "hidden md:inline"}`}>{feed.text}</span>
     </div>
   );
 }

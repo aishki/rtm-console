@@ -13,7 +13,7 @@ import { isFloorChoice } from "@/lib/server/floor";
 import { readQueueMapFile } from "./files";
 import { clearEvents, readDayCalls, writeEvents } from "./events";
 import { actor, hashOf, personOrNull, readCounters, readFloors, shiftFor, writeAcked, writeComment, writeFired, writeFloorFired, writeIncidentMove, writeNotifications } from "./floor";
-import type { FiredInfo, NotificationSent, RosterNames, SavedSubscription, SourceEvent, Store } from "./store";
+import type { DbStats, FiredInfo, NotificationSent, RosterNames, SavedSubscription, SourceEvent, Store, WriteStats } from "./store";
 
 /** Edits to one rule by one person within this long become one version, so typing a threshold is not a version per keystroke. */
 export const FOLD_MS = 2000;
@@ -312,7 +312,11 @@ export function postgresStore(db: Kysely<DB>, opts: { foldMs?: number; retryMs?:
   const retryMs = opts.retryMs ?? RETRY_MS;
   /** How many times each write at the head of the queue has failed. */
   const failures = new WeakMap<Pending, number>();
-  const log = opts.log ?? (msg => console.error(msg));
+  const logTo = opts.log ?? (msg => console.error(msg));
+  /** Writes dropped since start-up, and the last failure, for the Developer area. */
+  let dropped = 0;
+  let lastProblem: WriteStats["lastProblem"] = null;
+  const log = (msg: string) => { lastProblem = { at: new Date().toISOString(), text: msg }; logTo(msg); };
   const queue: Pending[] = [];
   let timer: ReturnType<typeof setTimeout> | undefined;
   let writing: Promise<void> = Promise.resolve();
@@ -409,6 +413,7 @@ export function postgresStore(db: Kysely<DB>, opts: { foldMs?: number; retryMs?:
             // Trying it forever would hold up every write behind it, and the database logs each failed statement in full.
             queue.shift();
             failures.delete(e);
+            dropped++;
             failedInRow = 0; retryAt = 0;
             log(`Saving ${describe(e)} failed ${tries} times in a way trying again cannot fix, so it was dropped. ${why}`);
             continue;
@@ -452,11 +457,27 @@ export function postgresStore(db: Kysely<DB>, opts: { foldMs?: number; retryMs?:
     const seen = new Set<string>();
     const one = rows.filter(r => { const k = queueKey(r.queue); if (seen.has(k)) return false; seen.add(k); return true; });
     await db.transaction().execute(tx => writeQueueMap(tx, one, null, "queue_lob_map.import"));
-    log(`Imported the queue map from .rtm/queue-map.json: ${one.length} queues.`);
+    logTo(`Imported the queue map from .rtm/queue-map.json: ${one.length} queues.`);
   }
 
   return {
     kind: "postgres",
+
+    writeStats: () => ({ queued: queue.length, failing: failedInRow, dropped, lastProblem }),
+
+    async dbStats(): Promise<DbStats> {
+      const size = await sql<{ bytes: string }>`SELECT pg_database_size(current_database())::text AS bytes`.execute(db);
+      // A partitioned table holds nothing itself: its size and rows are its partitions'.
+      const tables = await sql<{ name: string; bytes: string; rows: string }>`
+        SELECT name, bytes::text AS bytes, rows::text AS rows FROM (
+          SELECT c.relname AS name,
+            (SELECT COALESCE(SUM(pg_total_relation_size(t.relid)), 0) FROM pg_partition_tree(c.oid) t)::bigint AS bytes,
+            (SELECT COALESCE(SUM(GREATEST(p.reltuples, 0)), 0) FROM pg_partition_tree(c.oid) t JOIN pg_class p ON p.oid = t.relid)::bigint AS rows
+          FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+          WHERE n.nspname = current_schema() AND c.relkind IN ('r', 'p') AND NOT c.relispartition
+        ) s ORDER BY s.bytes DESC LIMIT 12`.execute(db);
+      return { bytes: Number(size.rows[0]?.bytes ?? 0), tables: tables.rows.map(t => ({ name: t.name, bytes: Number(t.bytes), rows: Number(t.rows) })) };
+    },
 
     async loadRules() {
       const rows = await db.selectFrom("rules_master as m")

@@ -99,6 +99,10 @@ export interface SessionRow {
 // Every audited change takes `by`: who made it (a uid; null for an Admin or Senior Leader, who
 // have no person) and as what role. It becomes audit_event.actor_id, actor_role and actor_domain_id.
 
+/** The write queue: what is waiting, how many tries in a row have failed, and the writes dropped since start-up. */
+export interface WriteStats { queued: number; failing: number; dropped: number; lastProblem: { at: string; text: string } | null }
+export interface DbStats { bytes: number; tables: { name: string; bytes: number; rows: number }[] }
+
 export interface Store {
   readonly kind: "memory" | "postgres";
   /** The rules at their current versions, in the console's order, each with its current overrides. */
@@ -165,6 +169,10 @@ export interface Store {
 
   /** Write whatever is waiting. */
   flush(): Promise<void>;
+  /** The write queue right now, for the Developer area: nothing without a database. */
+  writeStats?(): WriteStats;
+  /** The database's size and its largest tables, for the Developer area: nothing without a database. */
+  dbStats?(): Promise<DbStats>;
   /** Write what is waiting, then let go of the database. */
   close(): Promise<void>;
 }

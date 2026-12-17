@@ -1,12 +1,14 @@
 "use client";
 
 import Link from "next/link";
+import { usePathname, useRouter } from "next/navigation";
 import { useOpenCounts, usePerms } from "@/lib/client/hooks";
 import { TABS } from "@/lib/ui/palette";
 import type { TabId } from "@/lib/types";
 import { CarelonLogo, CarelonMark, RtmMark, carelonClearSpace } from "@/components/ui/LogoLockup";
 import { ProfileMenu } from "./ProfileMenu";
 import { ShiftClock } from "./ShiftClock";
+import { revealTo } from "./themeReveal";
 
 const LOGO_HEIGHT = 22;
 
@@ -15,6 +17,8 @@ export function Navbar({ current }: { current: TabId | undefined }) {
   const perms = usePerms();
   const { openInstances, openInvestigations } = useOpenCounts();
   const tabs = TABS.filter(t => perms?.tabs.includes(t.id));
+  const pathname = usePathname();
+  const router = useRouter();
 
   return (
     <div className="flex flex-wrap items-center gap-x-7 px-4 shadow-[inset_0_-1px_0_var(--border-hairline)] sm:px-8">
@@ -26,7 +30,7 @@ export function Navbar({ current }: { current: TabId | undefined }) {
         </div>
         <div className="w720:hidden"><CarelonMark size={32} /></div>
         <div className="flex min-w-0 items-center gap-2.5">
-          <span className="text-purple"><RtmMark size={32} /></span>
+          <span id="rtm-mark" className="text-purple"><RtmMark size={32} /></span>
           <div className="flex min-w-0 flex-col gap-0.5">
             <span className="whitespace-nowrap text-lg font-semibold leading-normal tracking-[-0.01em] text-purple">RTM Console</span>
             <span className="hidden whitespace-nowrap text-xs text-muted w900:inline">Real-Time Monitoring &amp; Escalation</span>
@@ -44,6 +48,11 @@ export function Navbar({ current }: { current: TabId | undefined }) {
           return (
             <Link
               key={t.id} href={t.href} aria-current={active ? "page" : undefined}
+              onClick={e => {
+                // Into or out of the Developer area: the circle reveal from the logo (a plain click only; new tabs as usual).
+                if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+                if (revealTo(t.href, pathname, href => router.push(href))) e.preventDefault();
+              }}
               className={`flex shrink-0 items-center gap-2 whitespace-nowrap px-3 text-[15px] font-semibold no-underline transition-colors duration-200 ease-standard xl:px-4 xl:text-base ${active ? "text-purple shadow-[inset_0_-3px_0_var(--purple)] hover:text-purple" : "text-strong hover:text-purple"}`}
             >
               <span>{t.label}</span>

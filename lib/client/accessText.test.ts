@@ -25,10 +25,10 @@ describe("access text", () => {
   });
 });
 
-describe("Access tab permissions", () => {
+describe("Developer tab permissions", () => {
   it("belongs to no role (developers get it whatever their role), and every role's first tab is unchanged", () => {
-    expect(TABS.some(t => t.id === "access" && t.href === "/access")).toBe(true);
-    for (const p of Object.values(PERMS)) expect(p.tabs.includes("access")).toBe(false);
+    expect(TABS.some(t => t.id === "dev" && t.href === "/developer")).toBe(true);
+    for (const p of Object.values(PERMS)) expect(p.tabs.includes("dev")).toBe(false);
     expect(PERMS.admin.tabs[0]).toBe("console");
     expect(PERMS.senior.tabs[0]).toBe("dash");
     expect(PERMS.agent.tabs[0]).toBe("myview");

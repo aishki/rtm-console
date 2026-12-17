@@ -7,13 +7,13 @@ import { incidentTotals } from "@/lib/incidentAgg";
 import { useConsole } from "./store";
 
 /**
- * PERMS for the current viewer, plus the Access tab for a developer (rtmdevs, whatever role they view as). The server
- * enforces the same table on every API route, and rtmdevs on /api/access.
+ * PERMS for the current viewer, plus the Developer tab for a developer (rtmdevs, whatever role they view as). The server
+ * enforces the same table on every API route, and rtmdevs on /api/access, /api/dev and Acknowledge all.
  */
 export function usePerms(): Perms | null {
   const role = useConsole(s => s.view?.role);
   const dev = useConsole(s => s.me?.dev ?? false);
-  return useMemo(() => (!role ? null : dev ? { ...PERMS[role], tabs: [...PERMS[role].tabs, "access"] } : PERMS[role]), [role, dev]);
+  return useMemo(() => (!role ? null : dev ? { ...PERMS[role], tabs: [...PERMS[role].tabs, "dev"] } : PERMS[role]), [role, dev]);
 }
 
 export function useOpenCounts(): { openInstances: number; openInvestigations: number } {

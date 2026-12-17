@@ -62,7 +62,7 @@ export function AccessScreen() {
   if (!view) {
     return (
       <section className="flex flex-col gap-5">
-        <PageTitle eyebrow="Admin" title="Access" />
+        <PageTitle eyebrow="Developer" title="Access" />
         {loadError
           ? <p role="alert" className="m-0 text-base text-[#B00830]">{loadError}</p>
           : <p className="m-0 text-base text-muted">Loading...</p>}
@@ -108,7 +108,7 @@ export function AccessScreen() {
   return (
     <section className="flex flex-col gap-5">
       <div className="flex flex-wrap items-end justify-between gap-3">
-        <PageTitle eyebrow="Admin" title="Access" />
+        <PageTitle eyebrow="Developer" title="Access" />
         <div className="flex items-center gap-3">
           <span className="rounded-20 bg-tint px-3 py-1 text-sm font-medium text-purple-900">{editable ? "Managed in CGS One" : "Managed in server settings"}</span>
           {editable && <PurpleButton variant="outline" disabled={locked || busy} title={locked ? LOCKED_NOTE : undefined} onClick={() => { setError(null); setImporting(true); }}>Import CSV</PurpleButton>}

@@ -92,7 +92,49 @@
 
   /* spacing.css */
   --navbar-height: 81px;
+
+  /* The header and footer bars. */
+  --surface-header: var(--white);
 }
+
+/*
+ * The Developer area (backlog item 39): the same tokens, dark, so the navbar, footer, menus, toasts and the Access
+ * screen follow without their own dark styles. Set by ConsoleShell on its root while a /developer page is open.
+ */
+[data-theme="dev"] {
+  --purple: #a98bff;
+  --action-primary-hover: #c2adff;
+  --purple-900: #d6d0e6;
+  --purple-600: #a98bff;
+  --primary-300: #2a2045;
+  --primary-500: #3a2d5c;
+  --pale-purple: #241a3d;
+  --purple-050: #1a1230;
+  --text-body: #ece8f6;
+  --text-strong: #d6d0e6;
+  --text-muted: #8d84a6;
+  --text-subtle: #6f6789;
+  --surface-page: #0d0817;
+  --surface-card: #140d24;
+  --surface-header: #110a1f;
+  --border-card: #221839;
+  --border-hairline: #221839;
+  --border-neutral: #2a2045;
+  --border-row: #1b1330;
+  --focus-ring: #a98bff;
+  --shadow-toast: inset 0 0 0 1px #2a2045, 0 12px 32px rgba(0, 0, 0, 0.5);
+  --shadow-nudge: inset 0 0 0 1px #2a2045, 0 16px 40px rgba(0, 0, 0, 0.55);
+  color-scheme: dark;
+}
+/* Literal white surfaces (menus, toasts, outline buttons, fields) take the card colour; round knobs stay white. */
+[data-theme="dev"] .bg-white:not(.rounded-full) { background-color: var(--surface-card); }
+[data-theme="dev"] .field { background: var(--surface-page); }
+/* The logos are artwork on white: shown reversed, in white, on the dark bars. */
+[data-theme="dev"] header img, [data-theme="dev"] footer img { filter: brightness(0) invert(1); }
+
+/* Moving between the floor and the Developer area: the new page is uncovered by a circle from the RTM logo
+   (components/chrome/themeReveal.ts animates the clip-path); no cross-fade underneath it. */
+::view-transition-old(root), ::view-transition-new(root) { animation: none; mix-blend-mode: normal; }
 
 @theme inline {
   --color-purple: var(--purple);
@@ -209,5 +251,8 @@
 }
 
 /* A menu opening from its button (the account menu): a short fade and drop, none when motion is reduced. */
+/* The Developer area's terminal caret. */
+@keyframes caret { 50% { opacity: 0; } }
+
 @keyframes menu-in { from { opacity: 0; transform: translateY(-4px) scale(0.98); } to { opacity: 1; transform: none; } }
 @media (prefers-reduced-motion: reduce) { .animate-\[menu-in_120ms_ease-out\] { animation: none; } }
