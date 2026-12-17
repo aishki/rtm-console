@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { parseThrottle } from "./cgsauth";
+import { parseThrottle, standingOf } from "./cgsauth";
 import { fakeCgsAuth } from "./cgsauth.fake";
 
 afterEach(() => vi.restoreAllMocks());
@@ -42,5 +42,18 @@ describe("fakeCgsAuth Domain ID checks", () => {
     await expect(f.clearFailures("nope")).rejects.toThrow("invalid Domain ID");
     await expect(f.audit({ domainId: "nope", outcome: "success", ip: "", userAgent: "" })).rejects.toThrow("invalid Domain ID");
     expect(await f.addFailure("ag12345")).toBe(1);
+  });
+});
+
+describe("the roster", () => {
+  it("reads standing from status, active and disabled", () => {
+    expect(standingOf({ status: "Active", active: true, disabled: false })).toBe("active");
+    expect(standingOf({ active: true })).toBe("active");
+    expect(standingOf({ status: "On Leave", active: true })).toBe("leave");
+    expect(standingOf({ status: "Terminated", active: false, disabled: true })).toBe("terminated");
+    expect(standingOf({ status: " terminated", active: true })).toBe("terminated");
+    expect(standingOf({ status: "On Leave", active: true, disabled: true })).toBe("inactive");
+    expect(standingOf({ status: "Active", active: false })).toBe("inactive");
+    expect(standingOf({})).toBe("inactive");
   });
 });

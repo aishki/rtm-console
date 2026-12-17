@@ -1,12 +1,12 @@
 import { ACCESS_ROLES, AccessApplyError, AccessLogError, FIELD, GROUP, cgsOne, type AccessRole, type CgsOne, type GrantRow } from "./cgsone";
-import type { CgsAuth } from "./cgsauth";
+import type { CgsAuth, RosterEntry, Standing } from "./cgsauth";
 import { normalizeDomainId } from "./domainId";
 import { accessLock } from "./accessLock";
 import { fallbackAdmins } from "./fallback";
 import type { Me } from "./sessions";
 import { groupRole } from "@/lib/engine/identity";
 import { ROLE_LABEL } from "@/lib/client/accessText";
-import { type PlanRow, parseAccessCsv, planImport } from "@/lib/access/csvImport";
+import { type FileRow, parseAccessCsv, planImport } from "@/lib/access/csvImport";
 
 // The five access groups (the pilot: Admins, Senior Leaders, Managers, Team Leads, agents) and the developers (rtmdevs) as
 // last read from CGSONE, kept in memory so every sign-in and request stays synchronous.
@@ -89,6 +89,9 @@ export async function startAccessRefresh(): Promise<void> {
 export const SETTINGS_TEXT = "Access is managed in server settings until CGS One is connected.";
 export const LOG_FAILED_TEXT = "We could not record this access change, so it was not applied. Please try again.";
 export const NOT_ASSOCIATE_TEXT = "Associate not found";
+export const TERMINATED_TEXT = "This associate is terminated.";
+export const INACTIVE_TEXT = "This associate's account is disabled.";
+export const ON_LEAVE_TEXT = "This associate is on leave.";
 export const LAST_ADMIN_TEXT = "There must always be at least one Admin.";
 /** The membership write failed after the change was logged: it may or may not have taken effect. */
 export const APPLY_UNCERTAIN_TEXT = "This change was recorded but may not have been applied. Reload the page to check.";
@@ -301,63 +304,85 @@ async function viewAfter(changes: Adjust[], deps: AccessDeps & { cgs: CgsOne }):
 
 // ---- Importing many people from a CSV file (the rules for each row are in lib/access/csvImport.ts).
 
-/** What happened to one row of an imported file. `role` is its label, or as typed when it is not a role. */
-export interface ImportRow { line: number; domainId: string; role: string; outcome: "added" | "skipped" | "rejected" | "failed"; reason?: string }
+/** A row as answered: `role` is its label, or as typed when it is not a role; `name` the associate it matched, if any. */
+interface RowBase { line: number; domainId: string; role: string; name: string | null; reason?: string; warning?: string }
+/** What an import would do with a row. */
+export type PreviewRow = RowBase & { outcome: "ready" | "skipped" | "rejected" };
+/** What an import did with a row. */
+export type ImportRow = RowBase & { outcome: "added" | "skipped" | "rejected" | "failed" };
+export interface ImportPreview { rows: PreviewRow[] }
 export interface ImportPage { rows: ImportRow[]; page: AccessPage }
 
-/** The IDs that are active CGSAuth associates, at most 10 lookups at once. Throws when CGSAuth fails: an import must not guess. */
-async function activeAssociates(ids: string[], auth: CgsAuth): Promise<Set<string>> {
-  const active = new Set<string>();
-  let next = 0;
-  const worker = async () => {
-    while (next < ids.length) {
-      const id = ids[next++];
-      if (await auth.associate(id)) active.add(id);
-    }
+type Answer<T> = { status: number; body: T | { error: string } };
+type ImportDeps = AccessDeps & { cgs: CgsOne; cgsAuth: CgsAuth };
+const refuse = (status: number, error: string) => ({ status, body: { error } });
+const importUnreachable = (e: unknown) => {
+  console.error(`An access import could not be checked; nothing was changed: ${errorText(e)}`);
+  return refuse(503, CHANGE_UNREACHABLE_TEXT);
+};
+
+/** The gate both import requests share (the same as adding one person), then the file's rows and the roster entries they match. Throws when the roster cannot be read. */
+async function openImport(me: Me, text: string, deps: AccessDeps): Promise<{ refused: Answer<never> } | { deps: ImportDeps; rows: FileRow[]; roster: Map<string, RosterEntry> }> {
+  const gate = await accessGate(me, deps);
+  if (gate) return { refused: gate };
+  if (!mayChangeAccess(me)) return { refused: refuse(403, ACCESS_LOCKED_TEXT) };
+  const { cgs, cgsAuth } = deps;
+  if (!cgs) return { refused: refuse(503, SETTINGS_TEXT) };
+  if (!cgsAuth) return { refused: refuse(503, CHANGE_UNREACHABLE_TEXT) };
+  const file = parseAccessCsv(text);
+  if (!file.ok) return { refused: refuse(400, file.error) };
+  return { deps: { cgs, cgsAuth }, rows: file.rows, roster: await cgsAuth.roster(file.rows.map(r => r.domainId)) };
+}
+
+const BARRED: Partial<Record<Standing, string>> = { terminated: TERMINATED_TEXT, inactive: INACTIVE_TEXT };
+
+/** Decides every row: the file's own rules, who already holds a role (read fresh), and the roster. `access` is the role to grant on a "ready" row. */
+async function checkRows(rows: FileRow[], roster: Map<string, RosterEntry>, cgs: CgsOne): Promise<(PreviewRow & { access?: AccessRole })[]> {
+  const m = await cgs.members();
+  const lists = {
+    admins: new Set([...m.admins, ...fallbackAdmins()]), seniors: new Set(m.seniors), mgrs: new Set(m.mgrs), tls: new Set(m.tls), agents: new Set(m.agents),
   };
-  await Promise.all(Array.from({ length: Math.min(NAME_LOOKUPS, ids.length) }, worker));
-  return active;
+  return planImport(rows, id => groupRole(id, lists)).map(r => {
+    const who = roster.get(r.domainId);
+    const base = { line: r.line, domainId: r.domainId, name: who ? `${who.firstName} ${who.lastName}`.trim() || null : null };
+    if (r.outcome === "rejected") return { ...base, role: r.role, outcome: r.outcome, reason: r.reason };
+    const role = r.outcome === "ready" ? ROLE_LABEL[r.role] : r.role;
+    const barred = who ? BARRED[who.standing] : NOT_ASSOCIATE_TEXT;
+    if (barred) return { ...base, role, outcome: "rejected", reason: barred };
+    if (r.outcome !== "ready") return { ...base, role, outcome: r.outcome, reason: r.reason };
+    return { ...base, role, outcome: "ready", access: r.role, ...(who?.standing === "leave" ? { warning: ON_LEAVE_TEXT } : {}) };
+  });
+}
+
+/** /api/access/import/preview: what importing this file would do to each row. Changes nothing. */
+export async function previewRequest(me: Me, text: string, deps: AccessDeps): Promise<Answer<ImportPreview>> {
+  try {
+    const open = await openImport(me, text, deps);
+    if ("refused" in open) return open.refused;
+    return { status: 200, body: { rows: await checkRows(open.rows, open.roster, open.deps.cgs) } };
+  } catch (e) { return importUnreachable(e); }
 }
 
 /**
- * /api/access/import for a signed-in person: adds everyone in the file who holds no role yet, under the same gate as adding
- * one person. Nobody's existing role is changed. Rows that cannot be added are answered with why; the rest still go ahead.
+ * /api/access/import: adds everyone in the file who holds no role yet and may be added, under the same gate as adding one
+ * person. It decides every row again (the preview may be old). Nobody's existing role is changed. Rows that cannot be added
+ * are answered with why; the rest still go ahead.
  */
-export async function importRequest(me: Me, text: string, deps: AccessDeps): Promise<{ status: number; body: ImportPage | { error: string } }> {
-  const refuse = (status: number, error: string) => ({ status, body: { error } });
-  const gate = await accessGate(me, deps);
-  if (gate) return gate;
-  if (!mayChangeAccess(me)) return refuse(403, ACCESS_LOCKED_TEXT);
-  const { cgs, cgsAuth } = deps;
-  if (!cgs) return refuse(503, SETTINGS_TEXT);
-  if (!cgsAuth) return refuse(503, CHANGE_UNREACHABLE_TEXT);
-  const file = parseAccessCsv(text);
-  if (!file.ok) return refuse(400, file.error);
-
-  const unreachable = (e: unknown) => {
-    console.error(`An access import failed before any change: ${errorText(e)}`);
-    return refuse(503, CHANGE_UNREACHABLE_TEXT);
-  };
-  let active: Set<string>;
-  try {
-    // Before the queue, so a long file does not hold up other changes.
-    active = await activeAssociates(planImport(file.rows, () => null).filter(r => r.outcome === "ready").map(r => r.domainId), cgsAuth);
-  } catch (e) { return unreachable(e); }
+export async function importRequest(me: Me, text: string, deps: AccessDeps): Promise<Answer<ImportPage>> {
+  let open: Awaited<ReturnType<typeof openImport>>;
+  // The roster is read before the queue, so a long file does not hold up other changes.
+  try { open = await openImport(me, text, deps); } catch (e) { return importUnreachable(e); }
+  if ("refused" in open) return open.refused;
+  const { rows: fileRows, roster, deps: { cgs, cgsAuth } } = open;
 
   return oneAtATime(async () => {
-    let plan: PlanRow[];
-    try {
-      const m = await cgs.members();
-      const lists = {
-        admins: new Set([...m.admins, ...fallbackAdmins()]), seniors: new Set(m.seniors), mgrs: new Set(m.mgrs), tls: new Set(m.tls), agents: new Set(m.agents),
-      };
-      plan = planImport(file.rows, id => groupRole(id, lists));
-    } catch (e) { return unreachable(e); }
+    let checked: Awaited<ReturnType<typeof checkRows>>;
+    try { checked = await checkRows(fileRows, roster, cgs); } catch (e) { return importUnreachable(e); }
 
     const failed = new Map<AccessRole, string>();
     const changes: Adjust[] = [];
     for (const role of ACCESS_ROLES) {
-      const ids = plan.filter(r => r.outcome === "ready" && r.role === role && active.has(r.domainId)).map(r => r.domainId);
+      const ids = checked.filter(r => r.access === role).map(r => r.domainId);
       if (ids.length === 0) continue;
       try {
         for (const id of await cgs.grantMany(role, ids, me.domainId)) changes.push({ op: "grant", role, id });
@@ -369,15 +394,14 @@ export async function importRequest(me: Me, text: string, deps: AccessDeps): Pro
     }
 
     const added = new Set(changes.map(c => c.id));
-    const rows = plan.map((r): ImportRow => {
-      if (r.outcome !== "ready") return r;
-      const base = { line: r.line, domainId: r.domainId, role: ROLE_LABEL[r.role] };
-      if (!active.has(r.domainId)) return { ...base, outcome: "rejected", reason: NOT_ASSOCIATE_TEXT };
-      const error = failed.get(r.role);
-      if (error) return { ...base, outcome: "failed", reason: error };
-      return added.has(r.domainId) ? { ...base, outcome: "added" } : { ...base, outcome: "skipped", reason: alreadyText(r.role) };
+    const rows = checked.map(({ access, outcome, ...row }): ImportRow => {
+      if (outcome !== "ready" || !access) return { ...row, outcome: outcome === "ready" ? "failed" : outcome };
+      const error = failed.get(access);
+      if (error) return { ...row, outcome: "failed", reason: error };
+      return added.has(row.domainId) ? { ...row, outcome: "added" } : { ...row, outcome: "skipped", reason: alreadyText(access) };
     });
-    const lists = changes.length || failed.size ? await viewAfter(changes, { ...deps, cgs }) : await accessView(deps);
+    const after = { cgs, cgsAuth };
+    const lists = changes.length || failed.size ? await viewAfter(changes, after) : await accessView(after);
     return { status: 200, body: { rows, page: { ...lists, canChange: mayChangeAccess(me) } } };
   });
 }

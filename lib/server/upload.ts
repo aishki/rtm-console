@@ -1,3 +1,4 @@
+import { CSV_ONLY_TEXT, MAX_IMPORT_BYTES, TOO_LARGE_TEXT, isCsvName } from "@/lib/access/csvImport";
 import { type ImportResult, buildFloorImport } from "@/lib/import/floor";
 import { readSheets } from "@/lib/import/xlsx";
 import { deny } from "./guard";
@@ -12,6 +13,15 @@ export async function uploadedFile(req: Request): Promise<{ file: File; form: Fo
   if (!(file instanceof File)) return deny(400, "Attach the file in the file field.");
   if (file.size > MAX_UPLOAD_BYTES) return deny(413, "The file is larger than 10 MB.");
   return { file, form };
+}
+
+/** The text of an uploaded access CSV, or the response to send back instead. */
+export async function uploadedAccessCsv(req: Request): Promise<string | Response> {
+  const up = await uploadedFile(req);
+  if (up instanceof Response) return up;
+  if (!isCsvName(up.file.name)) return deny(400, CSV_ONLY_TEXT);
+  if (up.file.size > MAX_IMPORT_BYTES) return deny(413, TOO_LARGE_TEXT);
+  return up.file.text();
 }
 
 /** Excel workbooks are zip archives; a CSV never starts with these bytes. */

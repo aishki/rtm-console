@@ -131,7 +131,7 @@ export function AccessScreen() {
           <PurpleButton variant="outline" disabled={busy} onClick={() => { setAdding(false); setId(""); setError(null); }}>Cancel</PurpleButton>
         </form>
       )}
-      {editable && !locked && importing && <AccessImportDialog page={view} onPage={setView} onClose={() => setImporting(false)} />}
+      {editable && !locked && importing && <AccessImportDialog onPage={setView} onClose={() => setImporting(false)} />}
       {error && <p role="alert" className="m-0 text-base text-[#B00830]">{error}</p>}
       <p className="m-0 text-base text-strong">Only the people on these lists can sign in, and the list sets their role. Managers, Team Leads and Agents must also be on a Genesys floor, which gives them their team.</p>
       {LISTS.map(l => <div key={l.role}>{list(l.title, l.role, view[l.key])}</div>)}

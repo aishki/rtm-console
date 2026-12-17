@@ -1,8 +1,9 @@
 import { normalizeDomainId } from "./domainId";
-import type { Associate, CgsAuth, Credential, LoginEvent, Throttle } from "./cgsauth";
+import { standingOf, type Associate, type CgsAuth, type Credential, type LoginEvent, type Throttle } from "./cgsauth";
 
 export interface FakeSeed {
-  associates?: Associate[];
+  /** Active and enabled unless said otherwise. */
+  associates?: (Associate & { status?: string; active?: boolean; disabled?: boolean })[];
   credentials?: Record<string, Credential>;
   throttles?: Record<string, Throttle>;
 }
@@ -18,7 +19,7 @@ export type FakeCgsAuth = CgsAuth & {
 
 /** An in-memory CGSAuth for tests. Mirrors the real one's Domain ID checks, lockout and audit behaviour. */
 export function fakeCgsAuth(seed: FakeSeed = {}): FakeCgsAuth {
-  const associates = new Map((seed.associates ?? []).map(a => [a.domainId, a]));
+  const associates = new Map((seed.associates ?? []).map(({ domainId, firstName, lastName, ...flags }) => [domainId, { domainId, firstName, lastName, flags: { active: true, ...flags } }]));
   const credentials = new Map(Object.entries(seed.credentials ?? {}));
   const throttles = new Map(Object.entries(seed.throttles ?? {}).map(([k, v]) => [k, { ...v }]));
   const events: LoginEvent[] = [];
@@ -34,7 +35,19 @@ export function fakeCgsAuth(seed: FakeSeed = {}): FakeCgsAuth {
     throttles,
     down: false,
     lockFails: false,
-    async associate(raw) { check(); const id = normalizeDomainId(raw); return id ? associates.get(id) ?? null : null; },
+    async associate(raw) {
+      check();
+      const a = associates.get(normalizeDomainId(raw) ?? "");
+      if (!a || a.flags.active !== true || a.flags.disabled === true) return null;
+      return { domainId: a.domainId, firstName: a.firstName, lastName: a.lastName };
+    },
+    async roster(raw) {
+      check();
+      return new Map(raw.map(normalizeDomainId).flatMap(id => {
+        const a = id ? associates.get(id) : undefined;
+        return a ? [[a.domainId, { domainId: a.domainId, firstName: a.firstName, lastName: a.lastName, standing: standingOf(a.flags) }] as const] : [];
+      }));
+    },
     async credential(raw) { check(); const id = normalizeDomainId(raw); return id ? credentials.get(id) ?? null : null; },
     async throttle(raw) {
       check();

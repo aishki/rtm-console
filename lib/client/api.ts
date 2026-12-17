@@ -5,7 +5,7 @@ import type { ImportSummary } from "@/lib/import/floor";
 import type { OrgId } from "@/lib/orgs";
 import type { AgentState, FeedKind, FloorChoice, Incident, InitMsg, Instance, InvAction, Place, QueueMapResult, ReplayMeta, Role, Rule, RuleOverride, View } from "@/lib/types";
 import type { AccessRole } from "@/lib/server/auth/cgsone";
-import type { AccessPage, ImportPage } from "@/lib/server/auth/access";
+import type { AccessPage, ImportPage, ImportPreview } from "@/lib/server/auth/access";
 import type { OverridePatch } from "@/lib/engine/overrides";
 import type { RowsPage } from "@/lib/server/ledgerPage";
 import { type ListFilter, withFilter } from "@/lib/listFilters";
@@ -45,6 +45,8 @@ export async function attempt<T>(action: Promise<T>): Promise<T | undefined> {
 const accessBody = (method: "POST" | "DELETE", domainId: string, role: AccessRole): RequestInit =>
   ({ method, headers: { "Content-Type": "application/json" }, body: JSON.stringify({ domainId, role }) });
 
+const fileForm = (file: File): FormData => { const form = new FormData(); form.set("file", file); return form; };
+
 /** Reads one page of a list the server keeps, for the viewer's span, after the search and filters. */
 const pageOf = <T>(base: string) => (filter: ListFilter, page: number, size: number) => {
   const path = withFilter(base, filter);
@@ -61,11 +63,9 @@ export const api = {
   grantAccess: (domainId: string, role: AccessRole) => call<AccessPage>("/api/access", accessBody("POST", domainId, role)),
   revokeAccess: (domainId: string, role: AccessRole) => call<AccessPage>("/api/access", accessBody("DELETE", domainId, role)),
   /** Add everyone in a CSV file (domain id, role) who holds no role yet. */
-  importAccess(file: File) {
-    const form = new FormData();
-    form.set("file", file);
-    return call<ImportPage>("/api/access/import", { method: "POST", body: form });
-  },
+  importAccess: (file: File) => call<ImportPage>("/api/access/import", { method: "POST", body: fileForm(file) }),
+  /** What that import would do to each row, checked against the roster. Changes nothing. */
+  previewAccess: (file: File) => call<ImportPreview>("/api/access/import/preview", { method: "POST", body: fileForm(file) }),
   /** Dev "View as": switch role or person, then re-open the stream for the new span. */
   async setView(role: Role, who: string | null) {
     const { view } = await post<{ view: View }>("/api/session", { role, who });

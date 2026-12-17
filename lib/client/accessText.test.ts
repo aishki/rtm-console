@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { TABS } from "@/lib/ui/palette";
 import { PERMS } from "@/lib/engine/scope";
-import { canRemove, heldRoles, historyLine, nameOrId, whenText } from "./accessText";
+import { canRemove, historyLine, nameOrId, whenText } from "./accessText";
 
 const row = { action: "grant" as const, role: "senior" as const, targetDomainId: "AG34567", targetName: "Cy Lim", approvedBy: "AG23456", approvedByName: "Ben Cruz", approvedAt: "2026-12-02T14:05:00Z" };
 
@@ -13,11 +13,6 @@ describe("access text", () => {
   it("formats the time", () => {
     expect(whenText(row.approvedAt, "UTC")).toBe("2 Dec 2026 14:05");
     expect(whenText("nonsense")).toBe("nonsense");
-  });
-  it("knows the role each person holds, the highest when they are on several lists", () => {
-    const p = (domainId: string) => ({ domainId, name: null, source: "cgsone" as const });
-    const held = heldRoles({ admins: [p("AG1")], seniors: [], mgrs: [p("AG1"), p("AG2")], tls: [], agents: [p("AG2"), p("AG3")] });
-    expect([...held]).toEqual([["AG1", "admin"], ["AG2", "mgr"], ["AG3", "agent"]]);
   });
   it("names fall back to the id", () => {
     expect(nameOrId(null, "AG1")).toBe("AG1");

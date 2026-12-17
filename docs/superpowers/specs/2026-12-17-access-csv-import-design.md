@@ -18,11 +18,18 @@ Access is added one person at a time on the Access screen. Let the people who ma
 - Invalid rows do not block valid ones: the preview lists them with line number and reason, and only valid rows are imported.
 - The same ID twice with one role: the first counts, the rest are skipped. With different roles: every one of its rows is rejected.
 - At most 2,000 people and 256 KB per file.
-- The file itself is sent (`POST /api/access/import`), and the server runs the same parser, so the preview is never trusted.
+- The file itself is sent for both the preview and the import, and the server decides every row each time.
 - Same gate as Add person: `rtmdevs`, and `RTM_ACCESS_LOCKED` / `RTM_ACCESS_MANAGERS`.
-- Each person must be an active CGSAuth associate. If CGSAuth fails part way through the lookups, nothing is changed.
+- If CGSAuth cannot be read, there is no preview and nothing is changed.
 - Writes are per role, not per person: the log rows first (one per person), then one update of the group. If one role's write fails, the others still go ahead and each row says what happened to it.
 - Who already holds a role is read fresh, inside the same one-at-a-time queue as other access changes.
+
+## Roster check (added later on 17 December 2026, asked for by the user)
+
+- The preview comes from the server (`POST /api/access/import/preview`), which looks every Domain ID up in CGSAuth's `associates` in one read and shows the matching name.
+- **Not importable:** an invalid Domain ID, no match, or an associate who is terminated (`status: "Terminated"`). Builder's call: a disabled or inactive account too, as that person could not sign in.
+- **On leave** (`status: "On Leave"`): importable, with a warning.
+- The preview and the import run the same check, and the import runs it again. Blocked rows do not stop the others.
 
 ## Approaches
 
