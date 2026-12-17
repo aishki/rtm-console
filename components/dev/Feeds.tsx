@@ -65,7 +65,7 @@ function OrgCard({ o }: { o: OrgStatus }) {
         <Row k="Floor" v={o.running ? `running · ${o.feed}` : "not started"} />
         <Row k="Agents loaded" v={fmtNum(o.agents)} />
         <Row k="Last heard" v={o.running ? (o.staleFor ? `${o.staleFor}s ago` : "this second") : "—"} tone={stale ? C.amber : undefined} />
-        <Row k="Call-outs today" v={`${fmtNum(o.open)} open · ${fmtNum(o.acked)} acked`} />
+        <Row k="Call-outs" v={`${fmtNum(o.open)} open (any day) · ${fmtNum(o.acked)} acked today`} />
         <Row k="Token" v={!o.token ? "none" : o.tokenSavedAt ? `saved ${etTime(o.tokenSavedAt)} ET · ${since(o.tokenSavedAt)} ago` : "from the server settings"} />
       </div>
       {done && <p role="status" className="m-0 text-[13px] leading-normal" style={{ color: C.green }}>{done}</p>}

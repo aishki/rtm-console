@@ -16,6 +16,9 @@ export const OPEN_WARN = 20_000;
 
 const totalOpen = (s: DevStatus) => s.orgs.reduce((n, o) => n + o.open, 0);
 
+/** Each running org's open call-outs, e.g. "Commercial 4,210 · GBD 536,000". */
+const openByOrg = (s: DevStatus) => s.orgs.filter(o => o.running).map(o => `${o.name.replace(/^Anthem /, "")} ${fmtNum(o.open)}`).join(" · ");
+
 /** What needs a developer now, in plain words. */
 export function needs(s: DevStatus): string[] {
   const out: string[] = [];
@@ -24,7 +27,7 @@ export function needs(s: DevStatus): string[] {
   if (s.writes && s.writes.failing > 0) out.push("database writes are failing");
   if (s.dbError) out.push("the database cannot be read");
   if (dataOutCost(sentToday(s)) > COST_WARN_USD) out.push(`today's stream traffic is about ${fmtUsd(dataOutCost(sentToday(s)))} of AWS data out`);
-  if (totalOpen(s) > OPEN_WARN) out.push(`${fmtNum(totalOpen(s))} call-outs are open`);
+  if (totalOpen(s) > OPEN_WARN) out.push(`${fmtNum(totalOpen(s))} call-outs are open across all orgs`);
   return out;
 }
 
@@ -41,7 +44,7 @@ function feedTile(o: OrgStatus, history: DevStatus[]): TileProps {
   const saved = o.tokenSavedAt ? `token saved ${since(o.tokenSavedAt)} ago` : "token from the server settings";
   return {
     name, color: stale ? C.amber : C.green, state: stale ? `silent ${o.staleFor}s` : o.agentsLoading ? "Loading" : "Live",
-    value: fmtNum(o.agents), spark, note: saved, action: { label: stale ? "Fix token" : "Refresh", href: "/developer/feeds" },
+    value: `${fmtNum(o.agents)} agents`, spark, note: saved, action: { label: stale ? "Fix token" : "Refresh", href: "/developer/feeds" },
     tipHead: `Gencloud feed for ${o.name}`,
     tip: stale
       ? `Nothing has come from Genesys for ${o.staleFor} seconds, so agent states for ${o.name} are old. An expired token is the usual cause: put in a fresh one with Fix token.`
@@ -66,9 +69,9 @@ function tiles(s: DevStatus, history: DevStatus[]): TileProps[] {
         },
     {
       name: "Open call-outs", color: open > OPEN_WARN ? C.amber : C.green, state: open > OPEN_WARN ? "High" : "Healthy", value: fmtNum(open),
-      spark: history.map(totalOpen), note: `warns over ${fmtNum(OPEN_WARN)}`,
-      tipHead: "Call-outs nobody has acknowledged",
-      tip: `${fmtNum(open)} call-outs have fired across the org floors today and are still open. It climbs during a shift and drops as Team Leads acknowledge. Past ${fmtNum(OPEN_WARN)} you are warned, because a backlog that size is what broke Acknowledge all on 10 Dec.`,
+      spark: history.map(totalOpen), note: openByOrg(s) || `warns over ${fmtNum(OPEN_WARN)}`,
+      tipHead: "Call-outs nobody has acknowledged, all orgs, any day",
+      tip: `${fmtNum(open)} call-outs are open across all the org floors together (${openByOrg(s) || "no floor running"}). It counts every open one, whatever day it fired: open call-outs carry over midnight until someone acknowledges them, so this keeps growing while nobody does. The Console and Instance Ledger count less, because they show only the floor you are viewing, within your span and filters. Past ${fmtNum(OPEN_WARN)} you are warned, because a backlog that size is what broke Acknowledge all on 10 Dec.`,
     },
     w
       ? {
@@ -176,7 +179,7 @@ export function Overview() {
       <div className="flex flex-wrap items-stretch gap-3.5">
         <Card title="Call-outs created per day" sub="midnight summaries, last 7 days" className="flex-[3_1_560px]">
           <NotYet item="Backlog item 38 · daily_health">
-            The chart reads the midnight summaries, which the daily health table will keep. Until then: {fmtNum(openInstances)} call-outs are open on the floor you are viewing.
+            The chart reads the midnight summaries, which the daily health table will keep. Until then: {fmtNum(openInstances)} call-outs are open on the floor you are viewing, from any day.
           </NotYet>
         </Card>
         <Card title="Quick actions" className="flex-[2_1_360px]">
