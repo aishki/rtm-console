@@ -132,6 +132,17 @@
 /* The logos are artwork on white: shown reversed, in white, on the dark bars. */
 [data-theme="dev"] header img, [data-theme="dev"] footer img { filter: brightness(0) invert(1); }
 
+/* Skeleton loaders (components/ui/Skeleton.tsx): plain neutral grey with a soft sheen sweeping across. */
+:root { --skeleton-base: #ececee; --skeleton-sheen: #f6f6f7; }
+[data-theme="dev"] { --skeleton-base: #1e1c24; --skeleton-sheen: #2a2731; }
+.skeleton {
+  background: linear-gradient(90deg, var(--skeleton-base) 0%, var(--skeleton-sheen) 45%, var(--skeleton-base) 90%);
+  background-size: 220% 100%;
+  animation: skeleton-sheen 1.5s ease-in-out infinite;
+}
+@keyframes skeleton-sheen { from { background-position: 100% 0; } to { background-position: -120% 0; } }
+@media (prefers-reduced-motion: reduce) { .skeleton { animation: none; } }
+
 /* Moving between the floor and the Developer area: the new page is uncovered by a circle from the RTM logo
    (components/chrome/themeReveal.ts animates the clip-path); no cross-fade underneath it. */
 ::view-transition-old(root), ::view-transition-new(root) { animation: none; mix-blend-mode: normal; }

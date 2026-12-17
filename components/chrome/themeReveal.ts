@@ -2,9 +2,9 @@
 
 /**
  * The circle reveal between the floor (light) and the Developer area (dark): a circle grows out of the RTM logo and
- * repaints the page in the other theme. Moves between floor tabs have no transition. Built on the browser's View
- * Transitions API: the old page is captured, the route changes, and the new page is uncovered through a growing
- * clip-path. Browsers without the API,
+ * repaints the page in the other theme. Moves between floor tabs have no transition: the new tab shows its skeleton
+ * (components/ui/Skeleton.tsx) at once. Built on the browser's View Transitions API: the old page is captured, the
+ * route changes, and the new page is uncovered through a growing clip-path. Browsers without the API,
  * and people who ask for reduced motion, get the plain switch.
  *
  * Two ways in: a click on a navbar tab (revealTo), and the browser's back and forward buttons (the popstate
