@@ -6,6 +6,7 @@ import { connectedOrgs } from "@/lib/server/runtime";
 import { canViewAs } from "@/lib/server/session";
 import { floorInfo, initFixed, initMsg, newSent, sinceNow, tickMsg } from "@/lib/server/snapshot";
 import { endStreamWhen, recheckDelayMs } from "@/lib/server/streamLife";
+import { streamOpened, streamSent } from "@/lib/server/streamCount";
 import type { StreamMsg } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
@@ -33,7 +34,11 @@ export async function GET(req: Request) {
 
   const stream = new ReadableStream<Uint8Array>({
     start(controller) {
-      const send = (msg: StreamMsg) => controller.enqueue(enc.encode(`data: ${JSON.stringify(msg)}\n\n`));
+      const send = (msg: StreamMsg) => {
+        const bytes = enc.encode(`data: ${JSON.stringify(msg)}\n\n`);
+        controller.enqueue(bytes);
+        streamSent(bytes.byteLength);
+      };
       const view = resolveView(rt.engine.S, ctx.view);
       let since = sinceNow(rt);
       // What this connection has, so each tick carries only the agents, incidents and counts that changed.
@@ -55,7 +60,9 @@ export async function GET(req: Request) {
       // uid it does not know onto someone else. Ending the stream makes the browser reconnect and be identified afresh.
       // Also during a replay: the role comes from the floor chosen, so a new choice can change it.
       const stop = endStreamWhen(() => close(), { recheckMs: recheckDelayMs, stillValid, watchFloor: fn => onSessionFloorChange(ctx.sid, fn) });
+      const closed = streamOpened();
       close = () => {
+        closed();
         stop();
         unsubscribe();
         try { controller.close(); } catch { /* already closed */ }

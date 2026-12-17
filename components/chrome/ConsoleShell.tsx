@@ -1,7 +1,7 @@
 "use client";
 
 import { usePathname, useRouter } from "next/navigation";
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useEffect, useLayoutEffect, useState } from "react";
 import { DEV_TOOLS } from "@/lib/client/devSettings";
 import { usePerms } from "@/lib/client/hooks";
 import { connect, disconnect, useConsole } from "@/lib/client/store";
@@ -19,11 +19,12 @@ import { Navbar } from "./Navbar";
 import { NudgePopup } from "./NudgePopup";
 import { useDemoKeys } from "@/lib/client/demoKeys";
 import { ToastStack } from "./ToastStack";
+import { themeArrived } from "./themeReveal";
 
 /** Notes on the left, wrapping as one block; the credit on the right, centred against however many lines the notes take. */
 function Footer() {
   return (
-    <footer className="flex flex-wrap items-center gap-x-10 gap-y-4 border-t border-purple bg-white px-8 py-[18px] text-xs leading-normal text-muted">
+    <footer className="flex flex-wrap items-center gap-x-10 gap-y-4 border-t border-purple bg-[var(--surface-header)] px-8 py-[18px] text-xs leading-normal text-muted">
       <div className="flex min-w-0 flex-[1_1_480px] flex-wrap gap-x-8 gap-y-2">
         <span><b className="text-ink">Data source:</b> the rules engine binds to the Gencloud/NiceIEX real-time API.</span>
         <span><b className="text-ink">Escalation ladder:</b> Nudge, then Leader, then Ops (per-rule routes configurable).</span>
@@ -121,15 +122,21 @@ export function ConsoleShell({ children }: { children: ReactNode }) {
   const fallback = perms && !allowed ? TABS.find(t => t.id === perms.tabs[0])?.href : undefined;
   useEffect(() => { if (fallback) router.replace(fallback); }, [fallback, router]);
 
+  // The Developer area is dark from edge to edge, header and footer included. Crossing in or out from the navbar runs
+  // the circle reveal (themeReveal.ts); it waits for this, the new theme on the page, before it uncovers it.
+  const dev = current === "dev";
+  useLayoutEffect(() => { themeArrived(pathname); }, [pathname]);
+
   if (status === "no-access" || status === "starting" || status === "not-connected") return <DeniedPage kind={status} />;
 
   return (
-    <div className="flex min-h-screen flex-col bg-page text-sm text-ink">
-      <header className="sticky top-0 z-40 bg-white">
+    <div data-theme={dev ? "dev" : undefined} className="flex min-h-screen flex-col bg-page text-sm text-ink">
+      <header className="sticky top-0 z-40 bg-[var(--surface-header)]">
         {/* TODO(prod): development-only controls; remove with DevBar.tsx before production. */}
         {DEV_TOOLS && <DevBar />}
         <Navbar current={allowed ? current : undefined} />
-        <ContextBar />
+        {/* View as, the floor switcher and the feed pill are for the floor; the Developer area has its own. */}
+        {!dev && <ContextBar />}
       </header>
       <main className="flex min-w-0 flex-1 flex-col gap-6 px-4 pb-10 pt-6 sm:px-8">
         {/* Nobody signed in: the store is already sending the browser to the sign-in screen. */}

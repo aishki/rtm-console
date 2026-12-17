@@ -7,7 +7,7 @@ import { useEffect, useRef, useState } from "react";
 import { alertState, enableAlerts, pauseAlerts, syncAlerts, useAlertState } from "@/lib/client/alerts";
 import { type DevSwitch, loadDevSettings, useDevSettings } from "@/lib/client/devSettings";
 import { useConsole } from "@/lib/client/store";
-const SWITCHES: { key: DevSwitch; label: string; hint: string }[] = [
+export const SWITCHES: { key: DevSwitch; label: string; hint: string }[] = [
   { key: "toasts", label: "Toasts", hint: "Toasts raised by the floor. Toasts from your own clicks still show." },
   { key: "nudges", label: "Nudge pop-ups", hint: "The agent's nudge pop-up." },
   { key: "desktop", label: "Desktop alerts", hint: "System notifications from this browser." },
@@ -30,7 +30,7 @@ function Switch({ on, label: text, hint, onClick }: { on: boolean; label: string
 }
 
 /** The switches' current values, and how to change one (desktop alerts may need the browser's permission). */
-function useSwitches() {
+export function useSwitches() {
   const settings = useDevSettings();
   const toast = useConsole(s => s.toast);
   // Desktop alerts only count as on when the browser allows them too.

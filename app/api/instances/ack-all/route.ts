@@ -3,8 +3,7 @@ import { canViewAs } from "@/lib/server/session";
 
 /**
  * Acknowledge every open instance in the caller's span. Developers only (members of rtmdevs, whatever role they hold or
- * view as): since 16 Dec 2026 Admins no longer have it, and it moves to the Developer area (backlog item 39). Nothing in
- * the console calls it until that area is built.
+ * view as): since 16 Dec 2026 Admins no longer have it. The Developer area's Maintenance section calls it (backlog item 39).
  */
 export async function POST() {
   const ctx = await authorize();
