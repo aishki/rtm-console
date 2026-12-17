@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { type ButtonHTMLAttributes, type ReactNode, useState } from "react";
+import { type ButtonHTMLAttributes, type ReactNode, useEffect, useId, useState, useSyncExternalStore } from "react";
 
 // The Developer area's dark look (design Variant D). Colours are kept here so every section matches.
 export const C = {
@@ -70,23 +70,51 @@ export interface TileProps {
   tipHead: string; tip: string;
 }
 
-/** A KPI tile. Hovering shows what the number means next to the pointer (flipped left past the middle); focus shows it below. */
+/**
+ * The one tile whose tooltip is showing, shared by every tile on the page: opening one closes the others, so a tile
+ * that kept focus after a click, or missed its pointer-leave on a fast move, never leaves a second box on screen.
+ */
+let openTip: string | null = null;
+const tipListeners = new Set<() => void>();
+function setOpenTip(id: string | null) {
+  if (openTip === id) return;
+  openTip = id;
+  for (const f of tipListeners) f();
+}
+function useOpenTip(): string | null {
+  return useSyncExternalStore(
+    cb => { tipListeners.add(cb); return () => { tipListeners.delete(cb); }; },
+    () => openTip,
+    () => null,
+  );
+}
+
+/**
+ * A KPI tile. Hovering shows what the number means next to the pointer (flipped left past the middle); keyboard focus
+ * shows it below. Only one tile's tooltip shows at a time.
+ */
 export function Tile({ name, color, state, value, spark, note, action, tipHead, tip }: TileProps) {
+  const id = useId();
+  const open = useOpenTip() === id;
   const [at, setAt] = useState<{ x: number; y: number } | null>(null);
-  const [focused, setFocused] = useState(false);
-  const show = at || focused;
+  // A tile that leaves the page (a section change, a re-render) takes its tooltip with it.
+  useEffect(() => () => { if (openTip === id) setOpenTip(null); }, [id]);
   return (
     <div
       tabIndex={0}
       aria-label={`${name}: ${value}, ${state}`}
-      onMouseMove={e => {
+      onPointerMove={e => {
+        if (e.pointerType !== "mouse") return;
         const r = e.currentTarget.getBoundingClientRect();
         const x = e.clientX - r.left, y = e.clientY - r.top;
         setAt({ x: x > r.width / 2 ? x - 316 : x + 16, y: y + 18 });
+        setOpenTip(id);
       }}
-      onMouseLeave={() => setAt(null)}
-      onFocus={() => setFocused(true)}
-      onBlur={() => setFocused(false)}
+      onPointerLeave={() => { setAt(null); if (openTip === id) setOpenTip(null); }}
+      // Only keyboard focus opens it: a click also focuses the tile, and must not leave the box behind.
+      onFocus={e => { if (e.currentTarget.matches(":focus-visible")) { setAt(null); setOpenTip(id); } }}
+      onBlur={() => { if (openTip === id) setOpenTip(null); }}
+      onKeyDown={e => { if (e.key === "Escape" && openTip === id) setOpenTip(null); }}
       className="relative flex min-w-0 flex-col gap-2.5 rounded-16 border border-[#221839] bg-[#140d24] p-4 outline-none transition-colors duration-150 hover:border-[#3a2d5c] focus-visible:border-[#a98bff]"
     >
       <div className="flex items-center gap-2">
@@ -100,7 +128,7 @@ export function Tile({ name, color, state, value, spark, note, action, tipHead, 
         <span className="min-w-0 flex-1 truncate">{note}</span>
         {action && <Link href={action.href} className="shrink-0 rounded-8 bg-[#241a3d] px-2.5 py-1 font-medium text-white no-underline hover:bg-[#3a2d5c]">{action.label}</Link>}
       </div>
-      {show && (
+      {open && (
         <div
           role="tooltip"
           className="pointer-events-none absolute z-10 w-[300px] rounded-[12px] border border-[#3a2d5c] bg-[#241a3d] px-4 py-3.5 text-[13px] leading-[1.55] text-[#d6d0e6] shadow-[0_12px_32px_#0008]"
