@@ -11,6 +11,7 @@ import { STAGE, STAGE_ORDER } from "@/lib/ui/palette";
 import type { Instance, Stage } from "@/lib/types";
 import { PurpleButton } from "@/components/ui/buttons";
 import { type Column, DataTable } from "@/components/ui/DataTable";
+import { RowsSkeleton } from "@/components/ui/Skeleton";
 import { type Kpi, KpiTile, PageTitle, StatusPill } from "@/components/ui/primitives";
 import { queueFilterOptions } from "@/lib/client/queueOptions";
 import { FilterClearIcon } from "@/components/ui/FilterChip";
@@ -140,7 +141,8 @@ export default function LedgerPage() {
         {/* Tall enough to fill the window under the sticky chrome and the filter strip once the page is scrolled to it. */}
         {/* Keyed by page: a new page opens scrolled to its top. */}
         <div key={pager?.slice.page ?? 1} className="max-h-[calc(100vh-250px)] min-h-[420px] overflow-auto rounded-b-[20px]">
-          <DataTable columns={COLUMNS} rows={rows} rowKey={r => r.n} stickyHeader padX={12} empty="No instances match this filter." />
+          {/* Until the first page arrives, rows traced in skeleton rather than "No instances match". */}
+          {page ? <DataTable columns={COLUMNS} rows={rows} rowKey={r => r.n} stickyHeader padX={12} empty="No instances match this filter." /> : <RowsSkeleton rows={10} cols={7} />}
         </div>
         {pager && <Pager {...pager} noun="instances" className="justify-end border-t border-pale-purple px-5 py-2.5" />}
       </div>
