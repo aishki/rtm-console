@@ -7,6 +7,9 @@ import { MAX_FAILURES } from "./rules";
 // audit rows both apps write. Only `loginthrottles` and `loginauditlogs` are ever written here.
 
 export interface Associate { domainId: string; firstName: string; lastName: string }
+/** Whether someone on the roster still works here: "inactive" is an account switched off without being marked Terminated. */
+export type Standing = "active" | "leave" | "terminated" | "inactive";
+export type RosterEntry = Associate & { standing: Standing };
 export interface Credential { hash: string; passwordChangedAt: Date | null; mustChangePassword: boolean }
 export interface Throttle { passwordFailures: number; lockedUntil: Date | null }
 export interface LoginEvent {
@@ -19,6 +22,8 @@ export interface LoginEvent {
 export interface CgsAuth {
   /** Active, enabled associates only. */
   associate(domainId: string): Promise<Associate | null>;
+  /** Everyone on the roster among these Domain IDs, whatever their standing, by Domain ID. One read for all of them. */
+  roster(domainIds: string[]): Promise<Map<string, RosterEntry>>;
   credential(domainId: string): Promise<Credential | null>;
   throttle(domainId: string): Promise<Throttle | null>;
   /** One more wrong password. Returns the new count. */
@@ -73,6 +78,14 @@ export function parseThrottle(doc: Document | null | undefined): Throttle | null
   return { passwordFailures, lockedUntil };
 }
 
+/** Standing from cgsauth's own fields: its imports set `status` to Active, On Leave or Terminated, and sign-in goes by `active` and `disabled`. */
+export function standingOf(doc: { status?: unknown; active?: unknown; disabled?: unknown }): Standing {
+  const status = typeof doc.status === "string" ? doc.status.trim().toLowerCase() : "";
+  if (status === "terminated") return "terminated";
+  if (doc.active !== true || doc.disabled === true) return "inactive";
+  return status === "on leave" ? "leave" : "active";
+}
+
 const invalid = () => new Error("invalid Domain ID");
 
 class MongoCgsAuth implements CgsAuth {
@@ -90,6 +103,18 @@ class MongoCgsAuth implements CgsAuth {
       { projection: { _id: 0, domainId: 1, firstName: 1, lastName: 1 } },
     );
     return doc ? { domainId: String(doc.domainId), firstName: String(doc.firstName ?? ""), lastName: String(doc.lastName ?? "") } : null;
+  }
+
+  async roster(raw: string[]): Promise<Map<string, RosterEntry>> {
+    const ids = [...new Set(raw.map(normalizeDomainId))].filter((id): id is string => id !== null);
+    if (ids.length === 0) return new Map();
+    const docs = await this.col(COLLECTIONS.associates).find(
+      { domainId: { $in: ids } },
+      { projection: { _id: 0, domainId: 1, firstName: 1, lastName: 1, status: 1, active: 1, disabled: 1 } },
+    ).toArray();
+    return new Map(docs.map(d => [String(d.domainId), {
+      domainId: String(d.domainId), firstName: String(d.firstName ?? ""), lastName: String(d.lastName ?? ""), standing: standingOf(d as Document),
+    }]));
   }
 
   async credential(raw: string): Promise<Credential | null> {

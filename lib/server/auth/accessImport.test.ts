@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   ACCESS_LOCKED_TEXT, APPLY_UNCERTAIN_TEXT, CHANGE_UNREACHABLE_TEXT, DEVS_ONLY_TEXT, LOG_FAILED_TEXT, NOT_ASSOCIATE_TEXT, SETTINGS_TEXT,
-  type ImportPage, accessCopy, importRequest,
+  INACTIVE_TEXT, ON_LEAVE_TEXT, TERMINATED_TEXT, type ImportPage, type ImportPreview, accessCopy, importRequest, previewRequest,
 } from "./access";
 import { HEADERS_TEXT } from "@/lib/access/csvImport";
 import { fakeCgsOne } from "./cgsone.fake";
@@ -17,7 +17,12 @@ const g = globalThis as unknown as { __accessCopy?: unknown; __accessQueue?: unk
 const reset = () => { delete g.__accessCopy; delete g.__accessQueue; };
 const DEV = "AG11111";
 const me = (domainId = DEV): Me => ({ domainId, name: "Test Dev", role: "agent", who: null, org: null });
-const people = () => fakeCgsAuth({ associates: ["AG11111", "AG22222", "AG33333", "AG44444", "AG55555"].map(domainId => ({ domainId, firstName: "P", lastName: domainId })) });
+const people = () => fakeCgsAuth({ associates: [
+  ...["AG00001", "AG11111", "AG22222", "AG33333", "AG44444", "AG55555"].map(domainId => ({ domainId, firstName: "P", lastName: domainId })),
+  { domainId: "AG66666", firstName: "Lea", lastName: "Ve", status: "On Leave" },
+  { domainId: "AG77777", firstName: "Ter", lastName: "Min", status: "Terminated", active: false, disabled: true },
+  { domainId: "AG88888", firstName: "Dis", lastName: "Abled", status: "Active", disabled: true },
+] });
 const csv = (...rows: string[]) => ["domain id,role", ...rows].join("\n");
 const page = (r: Awaited<ReturnType<typeof importRequest>>): ImportPage => {
   if (r.status !== 200) throw new Error(`expected 200, got ${r.status} ${JSON.stringify(r.body)}`);
@@ -131,5 +136,52 @@ describe("importing access from a CSV", () => {
     const [a, b] = await Promise.all([importRequest(me(), csv("AG22222,Agent"), deps), importRequest(me(), csv("AG22222,Admin"), deps)]);
     expect([page(a).rows[0].outcome, page(b).rows[0].outcome]).toEqual(["added", "skipped"]);
     expect(cgs.stored.admin).toEqual([]);
+  });
+});
+
+describe("matching the file against the roster of associates", () => {
+  const FILE = csv("nobody,Agent", "AG99999,Agent", "AG77777,Agent", "AG88888,Agent", "AG66666,Agent", "AG22222,Agent", "AG33333,Admin");
+  const EXPECTED = [
+    [null, "rejected", "Domain ID must be two letters and five digits.", undefined],
+    [null, "rejected", NOT_ASSOCIATE_TEXT, undefined],
+    ["Ter Min", "rejected", TERMINATED_TEXT, undefined],
+    ["Dis Abled", "rejected", INACTIVE_TEXT, undefined],
+    ["Lea Ve", "ready", undefined, ON_LEAVE_TEXT],
+    ["P AG22222", "ready", undefined, undefined],
+    ["P AG33333", "skipped", "Already has the Manager role.", undefined],
+  ];
+  const shape = (rows: ImportPreview["rows"] | ImportPage["rows"]) => rows.map(r => [r.name, r.outcome, r.reason, r.warning]);
+
+  it("the preview names each match, rejects those who may not be added, warns about leave and changes nothing", async () => {
+    const cgs = fakeCgsOne({ devs: [DEV], mgrs: ["AG33333"] });
+    const r = await previewRequest(me(), FILE, { cgs, cgsAuth: people() });
+    expect(r.status).toBe(200);
+    expect(shape((r.body as ImportPreview).rows)).toEqual(EXPECTED);
+    expect(cgs.log).toHaveLength(0);
+    expect(cgs.stored.agent).toEqual([]);
+  });
+
+  it("the import decides the same way, whatever the preview said, and keeps the leave warning", async () => {
+    const cgs = fakeCgsOne({ devs: [DEV], mgrs: ["AG33333"] });
+    const r = page(await importRequest(me(), FILE, { cgs, cgsAuth: people() }));
+    expect(shape(r.rows)).toEqual(EXPECTED.map(([n, o, ...rest]) => [n, o === "ready" ? "added" : o, ...rest]));
+    expect(cgs.stored.agent).toEqual(["AG66666", "AG22222"]);
+  });
+
+  it("someone terminated who still holds a role is reported as terminated", async () => {
+    const cgs = fakeCgsOne({ devs: [DEV], agents: ["AG77777"] });
+    const r = await previewRequest(me(), csv("AG77777,Agent"), { cgs, cgsAuth: people() });
+    expect((r.body as ImportPreview).rows[0]).toMatchObject({ outcome: "rejected", reason: TERMINATED_TEXT });
+  });
+
+  it("the preview has the import's gate, and no preview without the roster", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const cgs = fakeCgsOne({ devs: [DEV] });
+    const auth = people();
+    expect(await previewRequest(me("AG22222"), FILE, { cgs, cgsAuth: auth })).toEqual({ status: 403, body: { error: DEVS_ONLY_TEXT } });
+    auth.down = true;
+    expect(await previewRequest(me(), FILE, { cgs, cgsAuth: auth })).toEqual({ status: 503, body: { error: CHANGE_UNREACHABLE_TEXT } });
+    vi.mocked(accessLock).mockReturnValue({ locked: true, managers: new Set() });
+    expect(await previewRequest(me(), FILE, { cgs, cgsAuth: auth })).toEqual({ status: 403, body: { error: ACCESS_LOCKED_TEXT } });
   });
 });

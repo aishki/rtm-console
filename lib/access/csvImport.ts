@@ -2,8 +2,8 @@ import type { AccessRole } from "@/lib/server/auth/cgsone";
 import { ROLE_LABEL } from "@/lib/client/accessText";
 import { parseCSVLines } from "@/lib/csv/parse";
 
-// The Access screen's CSV import: reading the file and deciding each row. Pure, and run twice on the same file: in the
-// browser for the preview, then on the server, which never trusts the preview.
+// The Access screen's CSV import: reading the file and deciding each row by the file's own rules and who holds a role already.
+// Pure. The server runs it for the preview and again for the import, and adds the roster check (lib/server/auth/access.ts).
 
 export const MAX_IMPORT_ROWS = 2000;
 export const MAX_IMPORT_BYTES = 256 * 1024;
