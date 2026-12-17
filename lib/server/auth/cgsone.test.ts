@@ -94,4 +94,18 @@ describe("CGSONE access", () => {
     expect(one.log).toHaveLength(2);
     expect(await one.members()).toEqual({ admins: ["AG11111"], seniors: [], mgrs: [], tls: [], agents: [], devs: [] });
   });
+
+  it("grants many at once: one log row each, members and repeats left out, and says whom it added", async () => {
+    const one = fakeCgsOne({ agents: [" ag11111"] });
+    expect(await one.grantMany("agent", ["AG11111", "ag22222", "AG22222", "AG33333"], "AG99999")).toEqual(["AG22222", "AG33333"]);
+    expect(one.log.map(r => r.targetDomainId)).toEqual(["AG22222", "AG33333"]);
+    expect((await one.members()).agents).toEqual(["AG11111", "AG22222", "AG33333"]);
+    expect(await one.grantMany("agent", ["AG11111"], "AG99999")).toEqual([]);
+    await expect(one.grantMany("agent", ["AG44444", "junk"], "AG99999")).rejects.toThrow();
+    one.logFails = true;
+    await expect(one.grantMany("agent", ["AG44444"], "AG99999")).rejects.toBeInstanceOf(AccessLogError);
+    one.logFails = false; one.writeFails = true;
+    await expect(one.grantMany("agent", ["AG44444"], "AG99999")).rejects.toBeInstanceOf(AccessApplyError);
+    expect((await one.members()).agents).not.toContain("AG44444");
+  });
 });
