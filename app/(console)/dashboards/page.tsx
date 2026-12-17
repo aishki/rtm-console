@@ -18,6 +18,7 @@ import { IncidentNotesDialog, type NotesMode } from "@/components/chrome/Inciden
 import { PurpleButton } from "@/components/ui/buttons";
 import { type Column, DataTable } from "@/components/ui/DataTable";
 import { Pager } from "@/components/ui/Pager";
+import { RowsSkeleton } from "@/components/ui/Skeleton";
 import { MorphText } from "@/components/ui/MorphText";
 import { type Kpi, KpiTile, PageTitle, StatusPill } from "@/components/ui/primitives";
 import { queueFilterOptions } from "@/lib/client/queueOptions";
@@ -295,10 +296,13 @@ export default function DashboardsPage() {
           )}
         </div>
         <div className="overflow-x-auto rounded-b-[20px]">
-          <DataTable
-            columns={incidentColumns} rows={incidentPage?.rows ?? []} rowKey={i => i.inc}
-            empty={!incidentPage ? "Loading incidents…" : incFiltering ? "No incidents match the search and queue filter." : "No agents currently meet the investigation threshold (3 instances of the same rule in one shift)."}
-          />
+          {/* Until the first page arrives, rows traced in skeleton rather than an empty table. */}
+          {incidentPage ? (
+            <DataTable
+              columns={incidentColumns} rows={incidentPage.rows} rowKey={i => i.inc}
+              empty={incFiltering ? "No incidents match the search and queue filter." : "No agents currently meet the investigation threshold (3 instances of the same rule in one shift)."}
+            />
+          ) : <RowsSkeleton rows={4} cols={7} />}
         </div>
         {incidentPager && <Pager {...incidentPager} noun="incidents" className="justify-end border-t border-pale-purple px-5 py-2.5" />}
       </div>

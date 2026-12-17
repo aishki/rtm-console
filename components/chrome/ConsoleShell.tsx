@@ -11,7 +11,8 @@ import { DENIED_TEXT, type DeniedKind } from "@/lib/client/signIn";
 import { loadingText } from "@/lib/client/floorMenu";
 import { PurpleButton } from "@/components/ui/buttons";
 import { BitsLogo, CarelonLogo } from "@/components/ui/LogoLockup";
-import type { FloorChoice } from "@/lib/types";
+import type { FloorChoice, TabId } from "@/lib/types";
+import { PageSkeleton } from "@/components/ui/Skeleton";
 import { ContextBar } from "./ContextBar";
 import { DevBar } from "./DevBar";
 import { FloorSwitcher } from "./FloorSwitcher";
@@ -95,15 +96,10 @@ function DeniedPage({ kind }: { kind: DeniedKind }) {
  * Until the floor's first snapshot (at sign-in, or after choosing another floor): which floor is loading, instead of
  * an empty page or the previous floor's data. A routine reconnect keeps the console on screen and never shows this.
  */
-function FloorLoading() {
+/** While the floor connects: the current tab's skeleton, with the loading line above it ("Loading Anthem Commercial…"). */
+function FloorLoading({ tab }: { tab: TabId | undefined }) {
   const loadingFloor = useConsole(s => s.loadingFloor);
-  return (
-    <div role="status" aria-live="polite" className="panel mx-auto mt-16 flex w-full max-w-[420px] flex-col items-center gap-3 px-7 py-8 text-center">
-      <span aria-hidden="true" className="h-7 w-7 rounded-full border-[3px] border-pale-purple border-t-purple motion-safe:animate-spin" />
-      <p className="m-0 text-base font-semibold text-strong">{loadingText(loadingFloor)}</p>
-      <p className="m-0 text-[13px] text-muted">A large floor can take a few seconds.</p>
-    </div>
-  );
+  return <PageSkeleton tab={tab} note={loadingText(loadingFloor)} />;
 }
 
 /** Layout chrome plus the live connection. Pages render only for roles that may open them. */
@@ -140,7 +136,7 @@ export function ConsoleShell({ children }: { children: ReactNode }) {
       </header>
       <main className="flex min-w-0 flex-1 flex-col gap-6 px-4 pb-10 pt-6 sm:px-8">
         {/* Nobody signed in: the store is already sending the browser to the sign-in screen. */}
-        {status === "connecting" ? <FloorLoading /> : status !== "unauthorized" && allowed ? children : null}
+        {status === "connecting" ? <FloorLoading tab={current} /> : status !== "unauthorized" && allowed ? children : null}
       </main>
       <Footer />
       <ToastStack />
