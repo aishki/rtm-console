@@ -7,6 +7,7 @@ import { useEffect, useRef, useState } from "react";
 import { alertState, enableAlerts, pauseAlerts, syncAlerts, useAlertState } from "@/lib/client/alerts";
 import { type DevSwitch, loadDevSettings, useDevSettings } from "@/lib/client/devSettings";
 import { useConsole } from "@/lib/client/store";
+import { demoControls, runDemo, useDemoRights } from "@/lib/client/demoKeys";
 export const SWITCHES: { key: DevSwitch; label: string; hint: string }[] = [
   { key: "toasts", label: "Toasts", hint: "Toasts raised by the floor. Toasts from your own clicks still show." },
   { key: "nudges", label: "Nudge pop-ups", hint: "The agent's nudge pop-up." },
@@ -118,9 +119,29 @@ function NotificationMenu() {
   );
 }
 
+/** On the demo floor: the presenter's keys as buttons, for a tablet with no keyboard. */
+function DemoButtons() {
+  const controls = demoControls(useDemoRights());
+  if (controls.length === 0) return null;
+  return (
+    <div role="group" aria-label="Demo" className="flex flex-wrap items-center gap-2">
+      <span className={label}>Demo</span>
+      {controls.map(c => (
+        <button
+          key={c.action} type="button" title={`${c.hint} Key: ${c.keys}.`} onClick={() => runDemo(c.action)}
+          className="inline-flex h-9 touch-manipulation items-center gap-2 rounded-8 bg-white/10 px-3 font-semibold text-white shadow-[inset_0_0_0_1px_rgba(255,255,255,0.18)] transition-colors duration-200 ease-standard hover:bg-white/15 active:bg-white/25"
+        >
+          {c.label}
+          <kbd className="num rounded-[4px] bg-white/15 px-1.5 font-ui text-[11px] text-[#D9D2EE]">{c.keys}</kbd>
+        </button>
+      ))}
+    </div>
+  );
+}
+
 /**
  * The dark strip above the navbar with the developer controls: the notification switches (the floor switcher, with
- * the simulation and demo for developers, and View as are in the context bar). The striped bottom edge marks it as not part of the product.
+ * the simulation and demo for developers, and View as are in the context bar) and, on the demo floor, the presenter's keys as buttons. The striped bottom edge marks it as not part of the product.
  */
 export function DevBar() {
   useEffect(loadDevSettings, []);
@@ -133,6 +154,7 @@ export function DevBar() {
       {divider}
       <NotificationSwitches />
       <NotificationMenu />
+      <DemoButtons />
       <div aria-hidden="true" className="absolute inset-x-0 bottom-0 h-1 bg-[repeating-linear-gradient(-45deg,var(--warning)_0_8px,#1A0D35_8px_16px)]" />
     </div>
   );
