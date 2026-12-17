@@ -21,7 +21,10 @@ export interface OrgStatus {
   staleFor: number;
   agentsLoading: boolean;
   agents: number;
-  /** Today's call-outs on the floor, still open and acknowledged. */
+  /**
+   * Call-outs in the floor's memory: every open one, from any day (open call-outs carry over midnight until
+   * someone acknowledges them), and today's acknowledged ones (yesterday's leave memory at midnight).
+   */
   open: number;
   acked: number;
 }
