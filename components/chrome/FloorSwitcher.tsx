@@ -1,6 +1,7 @@
 "use client";
 
 import { Fragment, type KeyboardEvent, useEffect, useId, useRef, useState } from "react";
+import { useFadeShut } from "@/components/ui/useFadeShut";
 import { type FloorEntry, floorEntries, floorLabel } from "@/lib/client/floorMenu";
 import { orgOf } from "@/lib/orgs";
 import type { FloorChoice, InitMsg } from "@/lib/types";
@@ -25,21 +26,22 @@ export function FloorSwitcher({ floor, orgs, canPrivateFloors, onChoose }: Props
   const [busy, setBusy] = useState(false);
   const boxRef = useRef<HTMLDivElement>(null);
   const btnRef = useRef<HTMLButtonElement>(null);
+  const { shut, reopen, fading } = useFadeShut(boxRef, setOpen);
   const entries = floorEntries(orgs, canPrivateFloors);
 
   useEffect(() => {
     if (!open) return;
-    const outside = (e: MouseEvent) => { if (!boxRef.current?.contains(e.target as Node)) setOpen(false); };
+    const outside = (e: MouseEvent) => { if (!boxRef.current?.contains(e.target as Node)) shut(); };
     document.addEventListener("mousedown", outside);
     // The chosen floor takes focus, so the arrow keys start from it.
     boxRef.current?.querySelector<HTMLElement>('[aria-checked="true"]')?.focus();
     return () => document.removeEventListener("mousedown", outside);
-  }, [open]);
+  }, [open, shut]);
 
   if (!floor || entries.length < 2) return null;
 
   const choose = async (e: FloorEntry) => {
-    setOpen(false);
+    shut();
     btnRef.current?.focus();
     if (e.id === floor) return;
     setBusy(true);
@@ -51,7 +53,7 @@ export function FloorSwitcher({ floor, orgs, canPrivateFloors, onChoose }: Props
     const go = (i: number) => items[(i + items.length) % items.length]?.focus();
     const keys: Record<string, () => void> = {
       ArrowDown: () => go(at + 1), ArrowUp: () => go(at - 1), Home: () => go(0), End: () => go(items.length - 1),
-      Escape: () => { setOpen(false); btnRef.current?.focus(); }, Tab: () => setOpen(false),
+      Escape: () => { shut(); btnRef.current?.focus(); }, Tab: shut,
     };
     const run = keys[e.key];
     if (!run) return;
@@ -65,7 +67,7 @@ export function FloorSwitcher({ floor, orgs, canPrivateFloors, onChoose }: Props
       <button
         ref={btnRef} type="button" aria-haspopup="menu" aria-expanded={open} aria-controls={open ? id : undefined} disabled={busy}
         aria-label={`Floor: ${floorLabel(floor)}`} title="Choose the floor you view. Only your console changes."
-        onClick={() => setOpen(!open)} onKeyDown={e => { if (e.key === "ArrowDown" && !open) { e.preventDefault(); setOpen(true); } }}
+        onClick={() => { if (open && !fading()) shut(); else { reopen(); setOpen(true); } }} onKeyDown={e => { if (e.key === "ArrowDown" && !open) { e.preventDefault(); setOpen(true); } }}
         className={`inline-flex h-8 max-w-full items-center gap-2 rounded-8 px-2.5 text-[13px] text-purple-900 outline-none transition-colors duration-200 ease-standard enabled:hover:bg-pale-purple focus-visible:shadow-[0_0_0_2px_var(--purple)] disabled:cursor-wait disabled:opacity-60 ${open ? "bg-pale-purple" : ""}`}
       >
         <span className="truncate font-semibold">{cur.name}</span>
@@ -77,7 +79,7 @@ export function FloorSwitcher({ floor, orgs, canPrivateFloors, onChoose }: Props
       {open && (
         <div
           id={id} role="menu" aria-label="Floor" onKeyDown={onMenuKey}
-          className="absolute left-0 top-[calc(100%+6px)] z-[110] flex w-[300px] max-w-[calc(100vw-32px)] origin-top-left animate-[menu-in_120ms_ease-out] flex-col rounded-8 border border-hairline bg-white p-1 text-left font-brand text-[13px] text-ink shadow-[0_12px_32px_rgba(35,30,51,0.16)]"
+          className="absolute left-0 top-[calc(100%+6px)] z-[110] flex w-[300px] max-w-[calc(100vw-32px)] origin-top-left animate-[menu-in_180ms_cubic-bezier(0.65,0,0.35,1)] flex-col rounded-8 border border-hairline bg-white p-1 text-left font-brand text-[13px] text-ink shadow-[0_12px_32px_rgba(35,30,51,0.16)]"
         >
           {entries.map((e, i) => {
             const on = e.id === floor;

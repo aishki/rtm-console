@@ -1,7 +1,8 @@
 "use client";
 
-import { type CSSProperties, type KeyboardEvent, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { type CSSProperties, type KeyboardEvent, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { FADE_EASE } from "./useFadeShut";
 
 export interface SelectOption<T extends string = string> { value: T; label: string }
 export interface SelectGroup<T extends string = string> { label: string; items: SelectOption<T>[] }
@@ -33,6 +34,7 @@ const TYPEAHEAD_MS = 600;
  * square where they meet and rounded at the far end. The list is portalled to the body so
  * tables, panels and dialogs that scroll cannot clip it.
  */
+
 export function Select<T extends string>({ value, onChange, options, disabled = false, className = "", style, detached = false, autoOpen = false, onClose, ...aria }: Props<T>) {
   const id = useId();
   const [open, setOpen] = useState(autoOpen);
@@ -45,6 +47,20 @@ export function Select<T extends string>({ value, onChange, options, disabled = 
   const indexOf = new Map(flat.map((o, i) => [o.value, i]));
   const selected = indexOf.get(value) ?? -1;
   const optionId = (i: number) => `${id}-${i}`;
+
+  // The menu fades and drops in when it opens, and fades back out before it goes (it is only in the page while open).
+  const fade = useRef<Animation | null>(null);
+  const shut = useCallback(() => {
+    const menu = menuRef.current;
+    if (!menu || matchMedia("(prefers-reduced-motion: reduce)").matches) { setOpen(false); return; }
+    if (fade.current) return;
+    const a = menu.animate(
+      [{ opacity: 1, transform: "none" }, { opacity: 0, transform: `translateY(${menu.dataset.up ? 4 : -4}px)` }],
+      { duration: 140, easing: FADE_EASE, fill: "forwards" },
+    );
+    fade.current = a;
+    a.onfinish = () => { fade.current = null; setOpen(false); };
+  }, []);
 
   const wasOpen = useRef(open);
   useEffect(() => {
@@ -78,9 +94,16 @@ export function Select<T extends string>({ value, onChange, options, disabled = 
         else { corners(menu, "0", jut, RADIUS, RADIUS); corners(btn, "", "", "0", "0"); }
       }
       menu.style.visibility = "visible";
+      if (up) menu.dataset.up = "1"; else delete menu.dataset.up;
     };
-    const outside = (e: MouseEvent) => { if (!btn.contains(e.target as Node) && !menu.contains(e.target as Node)) setOpen(false); };
+    const outside = (e: MouseEvent) => { if (!btn.contains(e.target as Node) && !menu.contains(e.target as Node)) shut(); };
     place();
+    if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      menu.animate(
+        [{ opacity: 0, transform: `translateY(${menu.dataset.up ? 4 : -4}px)` }, { opacity: 1, transform: "none" }],
+        { duration: 180, easing: FADE_EASE },
+      );
+    }
     menu.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest" });
     window.addEventListener("scroll", place, true);
     window.addEventListener("resize", place);
@@ -91,11 +114,16 @@ export function Select<T extends string>({ value, onChange, options, disabled = 
       document.removeEventListener("mousedown", outside);
       corners(btn, "", "", "", "");
     };
-  }, [open, detached]);
+  }, [open, detached, shut]);
 
-  const show = () => { setActive(selected >= 0 ? selected : 0); setOpen(true); };
+  const show = () => {
+    // Reopened while fading out: stop the fade and keep it open.
+    if (fade.current) { fade.current.cancel(); fade.current = null; }
+    setActive(selected >= 0 ? selected : 0);
+    setOpen(true);
+  };
   const pick = (i: number) => {
-    setOpen(false);
+    shut();
     if (flat[i] && flat[i].value !== value) onChange(flat[i].value);
   };
   const move = (i: number) => {
@@ -129,7 +157,7 @@ export function Select<T extends string>({ value, onChange, options, disabled = 
     }
     const keys: Record<string, () => void> = {
       ArrowDown: () => move(active + 1), ArrowUp: () => move(active - 1), Home: () => move(0), End: () => move(flat.length - 1),
-      Enter: () => pick(active), " ": () => pick(active), Escape: () => setOpen(false),
+      Enter: () => pick(active), " ": () => pick(active), Escape: shut,
     };
     const run = keys[e.key];
     if (!run) return;
@@ -160,7 +188,7 @@ export function Select<T extends string>({ value, onChange, options, disabled = 
         ref={btnRef} type="button" role="combobox" aria-haspopup="listbox" aria-expanded={open} aria-controls={open ? id : undefined}
         aria-activedescendant={open && active >= 0 ? optionId(active) : undefined} aria-label={aria["aria-label"]} disabled={disabled}
         autoFocus={autoOpen}
-        onClick={() => (open ? setOpen(false) : show())} onKeyDown={onKeyDown} onBlur={() => setOpen(false)}
+        onClick={() => (open && !fade.current ? shut() : show())} onKeyDown={onKeyDown} onBlur={shut}
         className={`inline-flex items-center justify-between gap-2 text-left transition-colors duration-200 ease-standard disabled:cursor-not-allowed disabled:opacity-60 ${open && !detached ? "!border-purple" : ""} ${className}`}
         style={style}
       >
