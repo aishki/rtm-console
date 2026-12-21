@@ -26,6 +26,8 @@ export interface GencloudConfig {
   clientSecret?: string;
   /** The CGS directory, which fills in supervisors Genesys does not have. `done` runs when a pass over the floor ends. */
   directory?: { managerOf: ManagerLookup; done?: () => void };
+  /** Genesys refused the token (401): it has expired or was revoked. Called on every refusal; the listener keeps the first. */
+  onUnauthorized?: () => void;
 }
 
 const DEFAULT_API_BASE = "https://api.mypurecloud.com";
@@ -124,6 +126,7 @@ export class GencloudFeed implements FeedSource {
         handlers.onHeartbeat();
       } catch (e) {
         // Skip this cycle; staleness is signalled by the absence of heartbeats.
+        if (isAuthError(e)) this.config.onUnauthorized?.();
         console.warn("GencloudFeed: poll cycle failed:", errMsg(e));
       }
     };
@@ -213,6 +216,7 @@ export class GencloudFeed implements FeedSource {
     const loadRosterAndSubscribe = async (queues: { id: string; name: string; division?: { name: string } }[]): Promise<void> => {
       try {
         const allMembers = await fetchAllMembers(queues);
+        if (queueLoad) handlers.onQueuesLoaded?.({ ...queueLoad, withMembers: Object.keys(allMembers).length, at: new Date().toISOString() });
         if (stopped) return;
         // Deactivated accounts stay queue members; leave them out so they do not sit on the floor as Offline.
         const unknown = unknownStateIds(allMembers);
@@ -320,13 +324,14 @@ export class GencloudFeed implements FeedSource {
           console.warn("GencloudFeed: initial state snapshot failed; states fill in as agents change:", errMsg(e));
         }
       } catch (e) {
-        if (isAuthError(e)) console.warn("GencloudFeed: roster/WS load failed with 401 (check GENESYS_TOKEN)");
+        if (isAuthError(e)) { this.config.onUnauthorized?.(); console.warn("GencloudFeed: roster/WS load failed with 401 (check GENESYS_TOKEN)"); }
         else console.warn("GencloudFeed: roster/WS load failed:", errMsg(e));
       }
     };
 
     /** Resolve the watched queues, then start the poll immediately and load the roster in the
      *  background. Throws only on a getWatchedQueues failure (handled by the retry loop). */
+    let queueLoad: { mapped: number | null; found: number; watched: number; forbidden: number } | null = null;
     const bootstrapOnce = async (): Promise<void> => {
       const watched = await client.getWatchedQueues();
       if (stopped) return;
@@ -342,6 +347,9 @@ export class GencloudFeed implements FeedSource {
         console.warn(`GencloudFeed: left out ${forbidden.length} queues whose statistics this token may not read (division ${divisions})`);
       }
       console.info(`GencloudFeed: watching ${queues.length} queues${queueNames.length > 0 ? " from the queue map" : ""}`);
+      const load = { mapped: queueNames.length > 0 ? new Set(queueNames.map(queueKey)).size : null, found: watched.length, watched: queues.length, forbidden: forbidden.length };
+      queueLoad = load;
+      handlers.onQueuesLoaded?.({ ...load, withMembers: null, at: new Date().toISOString() });
       if (queues.length === 0) {
         console.warn("GencloudFeed: no watched queues found for this token; feed is silent");
         return;
@@ -360,6 +368,7 @@ export class GencloudFeed implements FeedSource {
         } catch (e) {
           if (stopped) return;
           if (isAuthError(e)) {
+            this.config.onUnauthorized?.();
             console.warn("GencloudFeed: bootstrap failed with 401 (check GENESYS_TOKEN); not retrying");
             return;
           }

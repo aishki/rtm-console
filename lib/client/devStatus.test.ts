@@ -3,7 +3,7 @@ import type { DevStatus, OrgStatus } from "@/lib/server/devStatus";
 import { changes } from "./devStatus";
 
 const org = (o: Partial<OrgStatus> = {}): OrgStatus => ({
-  org: "commercial", name: "Anthem Commercial", region: "US East", token: true, tokenSavedAt: "2026-12-17T13:00:00.000Z",
+  org: "commercial", name: "Anthem Commercial", region: "US East", token: true, tokenSavedAt: "2026-12-17T13:00:00.000Z", tokenSavedBy: null, tokenUser: null, tokenOrg: null, lastHeardAt: null, tokenExpiredAt: null, tokenLives: [], queues: null,
   running: true, feed: "gencloud", staleFor: 0, agentsLoading: false, agents: 120, open: 4, acked: 2, ...o,
 });
 const status = (o: Partial<DevStatus> = {}, orgs: OrgStatus[] = [org()]): DevStatus => ({
