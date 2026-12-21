@@ -1,5 +1,5 @@
 import type { AgentState } from "@/lib/types";
-import type { FeedHandlers, FeedSource } from "./FeedSource";
+import type { FeedHandlers, FeedSource, QueueLoad } from "./FeedSource";
 import { GencloudClient, type QueueMember, type UserState } from "./gencloud/client";
 import { consoleState, elapsedAtConnect, stateSince } from "./gencloud/state";
 import { CallTracker } from "./gencloud/conversations";
@@ -8,7 +8,7 @@ import { buildRoster, aggregateQueue, toCounts, activeMembers, recentMembers, un
 import { resolveLines } from "./gencloud/lines";
 import type { ManagerLookup } from "@/lib/directory/cgsManagers";
 import { floorMidnight } from "@/lib/floorTime";
-import { queueKey } from "@/lib/queueStats";
+import { namesNotFound, queueKey } from "@/lib/queueStats";
 
 // Server-only: pulls in the Node `ws` module. Never import this from a client component.
 
@@ -216,7 +216,10 @@ export class GencloudFeed implements FeedSource {
     const loadRosterAndSubscribe = async (queues: { id: string; name: string; division?: { name: string } }[]): Promise<void> => {
       try {
         const allMembers = await fetchAllMembers(queues);
-        if (queueLoad) handlers.onQueuesLoaded?.({ ...queueLoad, withMembers: Object.keys(allMembers).length, at: new Date().toISOString() });
+        if (queueLoad) {
+          const noMembers = queues.filter(q => !allMembers[q.id]).map(q => q.name).sort((a, b) => a.localeCompare(b));
+          handlers.onQueuesLoaded?.({ ...queueLoad, withMembers: Object.keys(allMembers).length, at: new Date().toISOString(), missing: { ...queueLoad.missing, noMembers } });
+        }
         if (stopped) return;
         // Deactivated accounts stay queue members; leave them out so they do not sit on the floor as Offline.
         const unknown = unknownStateIds(allMembers);
@@ -331,7 +334,7 @@ export class GencloudFeed implements FeedSource {
 
     /** Resolve the watched queues, then start the poll immediately and load the roster in the
      *  background. Throws only on a getWatchedQueues failure (handled by the retry loop). */
-    let queueLoad: { mapped: number | null; found: number; watched: number; forbidden: number } | null = null;
+    let queueLoad: Omit<QueueLoad, "withMembers" | "at"> | null = null;
     const bootstrapOnce = async (): Promise<void> => {
       const watched = await client.getWatchedQueues();
       if (stopped) return;
@@ -347,7 +350,10 @@ export class GencloudFeed implements FeedSource {
         console.warn(`GencloudFeed: left out ${forbidden.length} queues whose statistics this token may not read (division ${divisions})`);
       }
       console.info(`GencloudFeed: watching ${queues.length} queues${queueNames.length > 0 ? " from the queue map" : ""}`);
-      const load = { mapped: queueNames.length > 0 ? new Set(queueNames.map(queueKey)).size : null, found: watched.length, watched: queues.length, forbidden: forbidden.length };
+      const load = {
+        mapped: queueNames.length > 0 ? new Set(queueNames.map(queueKey)).size : null, found: watched.length, watched: queues.length, forbidden: forbidden.length,
+        missing: { notInOrg: namesNotFound(queueNames, watched), noPermission: forbidden.map(q => q.name).sort((a, b) => a.localeCompare(b)), noMembers: null },
+      };
       queueLoad = load;
       handlers.onQueuesLoaded?.({ ...load, withMembers: null, at: new Date().toISOString() });
       if (queues.length === 0) {

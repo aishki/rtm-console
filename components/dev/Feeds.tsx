@@ -4,7 +4,7 @@ import { type FormEvent, useState } from "react";
 import { ApiError, api } from "@/lib/client/api";
 import { STALE_AFTER, useDevStatus } from "@/lib/client/devStatus";
 import type { OrgStatus } from "@/lib/server/devStatus";
-import { queueLoadText, queuesByRegion, queuesShort } from "@/lib/client/queueLoad";
+import { notPulled, notPulledText, queueLoadText, queuesByRegion, queuesShort } from "@/lib/client/queueLoad";
 import { expectedExpiry, lifeMs, lifeStats } from "@/lib/client/tokenLives";
 import { C, Card, DevButton, Dot, Row, ago, etTime, fieldClass, fmtNum, span, HelpTip } from "./ui";
 
@@ -152,7 +152,7 @@ function QueueColumnsHelp() {
           ))}
         </tbody>
       </table>
-      <p className="m-0 mt-2 text-xs text-[#a59cbf]">After a release or a region change, compare Watched with the Genesys console. If they differ, the other columns say why.</p>
+      <p className="m-0 mt-2 text-xs text-[#a59cbf]">After a release or a region change, compare Watched with the Genesys console. If they differ, the other columns say why, and the list under the table names each queue not pulled.</p>
     </>
   );
 }
@@ -205,7 +205,51 @@ function QueuesByRegion({ orgs }: { orgs: OrgStatus[] }) {
         </tbody>
       </table>
       <p className="m-0 text-xs leading-normal text-[#8d84a6]">An org with no queue map watches the saved view instead.</p>
+      {orgs.map(o => <NotPulledList key={o.org} name={o.name} groups={notPulled(o.queues)} />)}
     </Card>
+  );
+}
+
+/**
+ * The queues one org's feed is not pulling, named under each reason, folded until opened (a wrong-region token can leave
+ * out hundreds). Copy puts them all on the clipboard, one a line. Nothing shows when every queue is pulled.
+ */
+function NotPulledList({ name, groups }: { name: string; groups: ReturnType<typeof notPulled> }) {
+  const [copied, setCopied] = useState(false);
+  if (!groups.length) return null;
+  const total = groups.reduce((n, g) => n + g.names.length, 0);
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(notPulledText(name, groups));
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch { /* clipboard refused (not focused, or not allowed): the names are still on screen to select */ }
+  };
+  return (
+    <details className="group rounded-[12px] border border-[#2a2045] bg-[#0d0817] text-[13px]">
+      <summary className="flex cursor-pointer list-none items-center gap-2 px-3.5 py-2.5 [&::-webkit-details-marker]:hidden">
+        <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true" className="shrink-0 -rotate-90 text-[#8d84a6] transition-transform duration-200 group-open:rotate-0 motion-reduce:transition-none">
+          <path d="m2.2 4.3 3.8 3.8 3.8-3.8" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+        <span className="font-semibold text-[#ece8f6]">{name}</span>
+        <span style={{ color: C.amber }}>{fmtNum(total)} queue{total === 1 ? "" : "s"} not pulled</span>
+        <span className="hidden text-[#8d84a6] sm:inline">· {groups.map(g => `${fmtNum(g.names.length)} ${g.why.toLowerCase()}`).join(" · ")}</span>
+      </summary>
+      <div className="flex flex-col gap-3 border-t border-[#2a2045] px-3.5 py-3">
+        {groups.map(g => (
+          <div key={g.why}>
+            <b className="mb-1 block text-xs font-medium text-[#8d84a6]">{g.why} ({fmtNum(g.names.length)})</b>
+            <ul className="m-0 grid list-none grid-cols-[repeat(auto-fill,minmax(260px,1fr))] gap-x-4 gap-y-0.5 p-0 font-mono text-xs text-[#d6d0e6]">
+              {g.names.map(n => <li key={n} className="truncate" title={n}>{n}</li>)}
+            </ul>
+          </div>
+        ))}
+        <div className="flex items-center gap-3">
+          <DevButton onClick={copy}>Copy names</DevButton>
+          <span role="status" className="text-xs" style={{ color: C.green }}>{copied ? "Copied" : ""}</span>
+        </div>
+      </div>
+    </details>
   );
 }
 

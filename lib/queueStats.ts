@@ -5,6 +5,17 @@ import type { Queue, QueueCounts, Rule } from "./types";
 /** Queue names match between sheet and Genesys ignoring case and surrounding spaces. */
 export const queueKey = (name: string): string => name.trim().toUpperCase();
 
+/**
+ * The names in `names` with no queue of that name in `found` (by queueKey), each once in its first spelling, A to Z: the
+ * queue map's queues Genesys does not have in the token's org.
+ */
+export function namesNotFound(names: string[], found: { name: string }[]): string[] {
+  const have = new Set(found.map(q => queueKey(q.name)));
+  const out = new Map<string, string>();
+  for (const n of names) if (n.trim() && !have.has(queueKey(n)) && !out.has(queueKey(n))) out.set(queueKey(n), n.trim());
+  return [...out.values()].sort((a, b) => a.localeCompare(b));
+}
+
 const sum = (xs: QueueCounts[], f: (x: QueueCounts) => number): number => xs.reduce((s, x) => s + f(x), 0);
 
 /**
