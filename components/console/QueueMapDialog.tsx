@@ -74,6 +74,14 @@ export function QueueMapDialog({ onClose }: { onClose: () => void }) {
             <span className="font-ui text-[13px] font-semibold text-turquoise-text">
               {count(result.queues, "queue")} stored · {result.towers.length ? `Replaced ${result.towers.join(", ")}` : "No towers replaced"}
             </span>
+            {result.otherOrgs?.length > 0 && (
+              <div className="flex flex-col gap-1 text-[13px] leading-normal text-strong">
+                <span className="font-semibold">
+                  {count(result.otherOrgs.reduce((n, g) => n + g.queues, 0), "queue")} for orgs RTM does not watch: saved, but not pulled
+                </span>
+                <ul className="m-0 flex list-disc flex-col gap-0.5 pl-5">{result.otherOrgs.map(g => <li key={g.org}>{g.org}: {count(g.queues, "queue")}</li>)}</ul>
+              </div>
+            )}
             {result.unmappedWatched.length > 0 && (
               <div className="flex flex-col gap-1 text-[13px] leading-normal text-strong">
                 <span className="font-semibold">{count(result.unmappedWatched.length, "watched queue")} not in the mapping, shown under Unmapped</span>

@@ -4,6 +4,7 @@ import { type FormEvent, useState } from "react";
 import { ApiError, api } from "@/lib/client/api";
 import { STALE_AFTER, useDevStatus } from "@/lib/client/devStatus";
 import type { OrgStatus } from "@/lib/server/devStatus";
+import type { OtherOrgQueues } from "@/lib/orgs";
 import { notPulled, notPulledText, queueLoadText, queuesByRegion, queuesShort } from "@/lib/client/queueLoad";
 import { expectedExpiry, lifeMs, lifeStats } from "@/lib/client/tokenLives";
 import { C, Card, DevButton, Dot, Row, ago, etTime, fieldClass, fmtNum, span, HelpTip } from "./ui";
@@ -152,12 +153,12 @@ function QueueColumnsHelp() {
           ))}
         </tbody>
       </table>
-      <p className="m-0 mt-2 text-xs text-[#a59cbf]">After a release or a region change, compare Watched with the Genesys console. If they differ, the other columns say why, and the list under the table names each queue not pulled.</p>
+      <p className="m-0 mt-2 text-xs text-[#a59cbf]">After a release or a region change, compare Watched with the Genesys console. If they differ, the other columns say why, and the list under the table names each queue not pulled, including map rows for orgs RTM has no feed for.</p>
     </>
   );
 }
 
-function QueuesByRegion({ orgs }: { orgs: OrgStatus[] }) {
+function QueuesByRegion({ orgs, other }: { orgs: OrgStatus[]; other: OtherOrgQueues[] }) {
   const regions = queuesByRegion(orgs);
   const th = "pb-2 text-right font-medium";
   const td = "num py-2 text-right font-mono text-[#d6d0e6]";
@@ -206,6 +207,10 @@ function QueuesByRegion({ orgs }: { orgs: OrgStatus[] }) {
       </table>
       <p className="m-0 text-xs leading-normal text-[#8d84a6]">An org with no queue map watches the saved view instead.</p>
       {orgs.map(o => <NotPulledList key={o.org} name={o.name} groups={notPulled(o.queues)} />)}
+      <NotPulledList
+        name="Orgs RTM does not watch" groups={other.map(g => ({ why: g.org, names: g.queues }))}
+        note="in the queue map, but RTM has no feed for these orgs"
+      />
     </Card>
   );
 }
@@ -214,7 +219,7 @@ function QueuesByRegion({ orgs }: { orgs: OrgStatus[] }) {
  * The queues one org's feed is not pulling, named under each reason, folded until opened (a wrong-region token can leave
  * out hundreds). Copy puts them all on the clipboard, one a line. Nothing shows when every queue is pulled.
  */
-function NotPulledList({ name, groups }: { name: string; groups: ReturnType<typeof notPulled> }) {
+function NotPulledList({ name, groups, note }: { name: string; groups: ReturnType<typeof notPulled>; note?: string }) {
   const [copied, setCopied] = useState(false);
   if (!groups.length) return null;
   const total = groups.reduce((n, g) => n + g.names.length, 0);
@@ -233,7 +238,7 @@ function NotPulledList({ name, groups }: { name: string; groups: ReturnType<type
         </svg>
         <span className="font-semibold text-[#ece8f6]">{name}</span>
         <span style={{ color: C.amber }}>{fmtNum(total)} queue{total === 1 ? "" : "s"} not pulled</span>
-        <span className="hidden text-[#8d84a6] sm:inline">· {groups.map(g => `${fmtNum(g.names.length)} ${g.why.toLowerCase()}`).join(" · ")}</span>
+        <span className="hidden text-[#8d84a6] sm:inline">· {note ?? groups.map(g => `${fmtNum(g.names.length)} ${g.why.toLowerCase()}`).join(" · ")}</span>
       </summary>
       <div className="flex flex-col gap-3 border-t border-[#2a2045] px-3.5 py-3">
         {groups.map(g => (
@@ -309,7 +314,7 @@ export function Feeds() {
       <div className="flex flex-wrap items-stretch gap-3.5">
         {s.orgs.map(o => <OrgCard key={o.org} o={o} />)}
       </div>
-      <QueuesByRegion orgs={s.orgs} />
+      <QueuesByRegion orgs={s.orgs} other={s.otherOrgs ?? []} />
       <TokenLives orgs={s.orgs} />
       <div className="flex flex-wrap items-stretch gap-3.5">
         <Card title="Stream to browsers" sub="one live connection per open RTM tab" className="flex-[1_1_340px]">

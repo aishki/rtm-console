@@ -32,5 +32,26 @@ export function queueMapFor(rows: QueueMapRow[], org: OrgId): QueueMapRow[] {
   return rows.filter(r => !r.org || norm(r.org) === name);
 }
 
+/** Queue map rows for one org the console does not watch: saved, but no feed pulls them. */
+export interface OtherOrgQueues { org: string; queues: string[] }
+
+/**
+ * The queue map's rows whose Org column names none of the console's orgs, grouped by that org as first spelt, the
+ * names once each, A to Z; the org with the most first.
+ */
+export function otherOrgQueues(rows: QueueMapRow[]): OtherOrgQueues[] {
+  const ours = new Set(ORGS.map(o => norm(o.name)));
+  const by = new Map<string, { org: string; queues: Map<string, string> }>();
+  for (const r of rows) {
+    if (!r.org?.trim() || ours.has(norm(r.org))) continue;
+    const g = by.get(norm(r.org)) ?? by.set(norm(r.org), { org: r.org.trim(), queues: new Map() }).get(norm(r.org))!;
+    const k = r.queue.trim().toUpperCase();
+    if (!g.queues.has(k)) g.queues.set(k, r.queue.trim());
+  }
+  return [...by.values()]
+    .map(g => ({ org: g.org, queues: [...g.queues.values()].sort((a, b) => a.localeCompare(b)) }))
+    .sort((a, b) => b.queues.length - a.queues.length || a.org.localeCompare(b.org));
+}
+
 /** The queue map's queues for an org. */
 export const queueNamesFor = (rows: QueueMapRow[], org: OrgId): string[] => queueMapFor(rows, org).map(r => r.queue);
