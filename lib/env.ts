@@ -80,6 +80,8 @@ const fields = {
   GENESYS_TOKEN: text().optional(),
   GBD_TOKEN: text().optional(),
   SPECIALTY_TOKEN: text().optional(),
+  INGENIO_TOKEN: text().optional(),
+  CAREMORE_TOKEN: text().optional(),
   GENCLOUD_API_BASE: text().regex(/^https:\/\//, "must start with https://").optional(),
   RTM_VIEW_CONFIG_ID: text().optional(),
   GENCLOUD_CLIENT_ID: text().optional(),

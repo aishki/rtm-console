@@ -12,8 +12,10 @@ import { env } from "@/lib/env";
 const DIR = () => path.join(/* turbopackIgnore: true */ process.cwd(), ".rtm");
 
 /** The env variable that seeds each org's token. */
-type TokenVar = "GENESYS_TOKEN" | "GBD_TOKEN" | "SPECIALTY_TOKEN";
-export const TOKEN_ENV: Record<OrgId, TokenVar> = { commercial: "GENESYS_TOKEN", gbd: "GBD_TOKEN", specialty: "SPECIALTY_TOKEN" };
+type TokenVar = "GENESYS_TOKEN" | "GBD_TOKEN" | "SPECIALTY_TOKEN" | "INGENIO_TOKEN" | "CAREMORE_TOKEN";
+export const TOKEN_ENV: Record<OrgId, TokenVar> = {
+  commercial: "GENESYS_TOKEN", gbd: "GBD_TOKEN", specialty: "SPECIALTY_TOKEN", ingenio: "INGENIO_TOKEN", caremore: "CAREMORE_TOKEN",
+};
 
 /** Commercial keeps the file it had before there were several orgs. */
 export const tokenFile = (org: OrgId, dir = DIR()): string => path.join(dir, org === "commercial" ? "genesys-token" : `genesys-token.${org}`);

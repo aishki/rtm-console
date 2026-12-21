@@ -25,6 +25,8 @@ describe("genesys token store", () => {
     saveGenesysToken("gbd", "gbd-token", dir);
     expect(genesysToken("gbd", dir, seeds)).toBe("gbd-token");
     expect(genesysToken("specialty", dir, seeds)).toBeUndefined();
+    expect(genesysToken("ingenio", dir, { INGENIO_TOKEN: "Bearer seed-i" })).toBe("seed-i");
+    expect(genesysToken("caremore", dir, { CAREMORE_TOKEN: "seed-c" })).toBe("seed-c");
     expect(genesysToken("commercial", dir, seeds)).toBe("from-env");
     expect(tokenFile("commercial", dir)).toBe(path.join(dir, "genesys-token"));
   });

@@ -125,17 +125,19 @@ describe("identifyAcross", () => {
     expect(identifyAcross([{ org: "gbd", floor: tlFloor() }], "AG20002", none)).toBeNull();
     expect(identifyAcross([{ org: "gbd", floor: null }], "AG20002", none)).toBeNull();
   });
-  it("an admin is on all three orgs, connected or not", () => {
+  it("an admin is on every org, connected or not", () => {
     const r = identifyAcross([], "AG99999", lists({ admins: ["AG99999"], seniors: ["AG99999"] }));
     expect(r).toEqual([
       { org: "commercial", role: "admin", who: null },
       { org: "gbd", role: "admin", who: null },
       { org: "specialty", role: "admin", who: null },
+      { org: "ingenio", role: "admin", who: null },
+      { org: "caremore", role: "admin", who: null },
     ]);
   });
-  it("a senior leader is on all three orgs", () => {
+  it("a senior leader is on every org", () => {
     const r = identifyAcross([], "AG99999", lists({ seniors: ["AG99999"] })) as OrgRole[];
-    expect(r.map(x => x.role)).toEqual(["senior", "senior", "senior"]);
+    expect(r.map(x => x.role)).toEqual(["senior", "senior", "senior", "senior", "senior"]);
   });
   it("null when a group member is found on no ready floor", () => {
     expect(identifyAcross([{ org: "gbd", floor: tlFloor() }, { org: "specialty", floor: agentFloor() }], "AG77777", lists({ agents: ["AG77777"] }))).toBeNull();

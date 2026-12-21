@@ -47,7 +47,7 @@ describe("resolveFloor", () => {
 
 describe("isFloorChoice", () => {
   it("accepts an org, sim and demo only", () => {
-    for (const x of ["commercial", "gbd", "specialty", "sim", "demo"]) expect(isFloorChoice(x)).toBe(true);
+    for (const x of ["commercial", "gbd", "specialty", "ingenio", "caremore", "sim", "demo"]) expect(isFloorChoice(x)).toBe(true);
     for (const x of [null, undefined, "", "gencloud", "Commercial", 3]) expect(isFloorChoice(x)).toBe(false);
   });
 });

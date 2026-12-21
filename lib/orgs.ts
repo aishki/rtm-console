@@ -4,7 +4,7 @@ import { queueKey } from "@/lib/queueStats";
 // The Genesys organizations the console can watch, one at a time. Each lives in a region with its
 // own API address, and has its own token, users and queues. Shared by the server and the dev bar.
 
-export type OrgId = "commercial" | "gbd" | "specialty";
+export type OrgId = "commercial" | "gbd" | "specialty" | "ingenio" | "caremore";
 
 export interface GenesysOrg {
   id: OrgId;
@@ -18,6 +18,8 @@ export const ORGS: GenesysOrg[] = [
   { id: "commercial", name: "Anthem Commercial", region: "US East", apiBase: "https://api.mypurecloud.com" },
   { id: "gbd", name: "Anthem GBD", region: "US West", apiBase: "https://api.usw2.pure.cloud" },
   { id: "specialty", name: "Anthem Specialty", region: "US West", apiBase: "https://api.usw2.pure.cloud" },
+  { id: "ingenio", name: "Anthem Ingenio", region: "US West", apiBase: "https://api.usw2.pure.cloud" },
+  { id: "caremore", name: "Caremore", region: "US West", apiBase: "https://api.usw2.pure.cloud" },
 ];
 
 export const DEFAULT_ORG: OrgId = "commercial";

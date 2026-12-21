@@ -130,7 +130,7 @@ SELECT (SELECT count(*) FROM monitoring_instance mi JOIN shift s ON s.shift_id =
        (SELECT min(shift_date) FROM shift)    AS oldest_day_left;
 
 \echo
-\echo '== Reference data still there (expect regions 2, orgs 3, routes 5, rules 14) =='
+\echo '== Reference data still there (expect regions 2, orgs 5, routes 5, rules 14) =='
 SELECT (SELECT count(*) FROM genesys_region)     AS regions,
        (SELECT count(*) FROM genesys_org)        AS orgs,
        (SELECT count(*) FROM notification_route) AS routes,
