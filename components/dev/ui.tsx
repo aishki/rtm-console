@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { type ButtonHTMLAttributes, type ReactNode, useEffect, useId, useState, useSyncExternalStore } from "react";
+export { ago, span } from "@/lib/client/ago";
 
 // The Developer area's dark look (design Variant D). Colours are kept here so every section matches.
 export const C = {
@@ -138,6 +139,45 @@ export function Tile({ name, color, state, value, spark, note, action, tipHead, 
         </div>
       )}
     </div>
+  );
+}
+
+/**
+ * A question mark in a circle, for beside a card title, or `trigger` (a word, dotted underline) in its place. Hovering it
+ * or focusing it from the keyboard shows `children` in a card below it; Escape or leaving closes it. Shares the tiles'
+ * one-tooltip-at-a-time rule.
+ */
+export function HelpTip({ label, width = 460, trigger, children }: { label: string; width?: number; trigger?: ReactNode; children: ReactNode }) {
+  const id = useId();
+  const open = useOpenTip() === id;
+  useEffect(() => () => { if (openTip === id) setOpenTip(null); }, [id]);
+  const close = () => { if (openTip === id) setOpenTip(null); };
+  return (
+    <span className="relative inline-flex align-middle" onPointerEnter={e => { if (e.pointerType === "mouse") setOpenTip(id); }} onPointerLeave={close}>
+      <button
+        type="button"
+        aria-label={label}
+        aria-expanded={open}
+        aria-describedby={open ? `${id}-tip` : undefined}
+        onFocus={e => { if (e.currentTarget.matches(":focus-visible")) setOpenTip(id); }}
+        onBlur={close}
+        onClick={() => setOpenTip(open ? null : id)}
+        onKeyDown={e => { if (e.key === "Escape") close(); }}
+        className={trigger
+          ? "cursor-help rounded-4 border-0 bg-transparent p-0 text-inherit underline decoration-[#6f6789] decoration-dotted underline-offset-4 outline-none transition-colors duration-150 hover:text-[#ece8f6] hover:decoration-[#a98bff] focus-visible:text-[#ece8f6] focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-[#a98bff]"
+          : "inline-flex size-[18px] cursor-help items-center justify-center rounded-full border border-[#3a2d5c] bg-transparent p-0 text-[11px] font-semibold leading-none text-[#8d84a6] outline-none transition-colors duration-150 hover:border-[#a98bff] hover:text-[#ece8f6] focus-visible:border-[#a98bff] focus-visible:text-[#ece8f6]"}
+      >{trigger ?? "?"}</button>
+      {open && (
+        <div
+          id={`${id}-tip`}
+          role="tooltip"
+          className="absolute left-0 top-[calc(100%+8px)] z-20 max-w-[calc(100vw-48px)] rounded-[12px] border border-[#3a2d5c] bg-[#241a3d] px-4 py-3.5 text-left text-[13px] font-normal leading-[1.55] text-[#d6d0e6] shadow-[0_12px_32px_#0008]"
+          style={{ width }}
+        >
+          {children}
+        </div>
+      )}
+    </span>
   );
 }
 

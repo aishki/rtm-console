@@ -12,9 +12,19 @@ export interface FeedHandlers {
   onPeople?(people: OrgPerson[]): void;
   /** True while the roster and everyone's first state are on their way (Gencloud, after connecting); false once they are in. */
   onAgentsLoading?(loading: boolean): void;
+  /** How many queues the feed found and watches (Gencloud): once they are resolved, and again once their members are in. */
+  onQueuesLoaded?(load: QueueLoad): void;
   /** Proof of life. The engine treats a second without any feed activity as stale. */
   onHeartbeat(): void;
 }
+
+/**
+ * The queues a Gencloud feed loaded. `mapped`: queue names the queue map gives this org (null when it watches the saved
+ * view instead); `found`: those Genesys has in the token's org; `watched`: the ones polled, after `forbidden` (whose
+ * statistics the token may not read) are left out; `withMembers`: watched queues whose members loaded, null until that
+ * pass ends. `at`: when this was reported (ISO).
+ */
+export interface QueueLoad { mapped: number | null; found: number; watched: number; forbidden: number; withMembers: number | null; at: string }
 
 /**
  * Where agent states, queue metrics and heartbeats come from. The engine never knows which

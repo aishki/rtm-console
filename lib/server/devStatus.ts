@@ -2,10 +2,12 @@ import { execSync } from "node:child_process";
 import { statSync } from "node:fs";
 import { ORGS, type OrgId } from "@/lib/orgs";
 import type { DbStats, WriteStats } from "@/lib/store/store";
+import type { QueueLoad } from "@/lib/feed/FeedSource";
+import { queueLoad } from "./queueLoad";
 import { orgRuntime } from "./runtime";
 import { store } from "./store";
 import { streamCounts } from "./streamCount";
-import { genesysToken, tokenFile } from "./tokenStore";
+import { type TokenLife, genesysToken, tokenFile, tokenMeta } from "./tokenStore";
 
 /** One Genesys org's feed, as the Developer area's Feeds & tokens section shows it. */
 export interface OrgStatus {
@@ -14,6 +16,19 @@ export interface OrgStatus {
   token: boolean;
   /** When a token was last pasted on this server; null when only the env variable seeds it. */
   tokenSavedAt: string | null;
+  /** Who pasted it in RTM; null when nobody signed in did, or it was pasted before this was kept. */
+  tokenSavedBy: { domainId: string; name: string } | null;
+  /** Whose Genesys account the token is, and its Genesys org, as Genesys named them when it was pasted. */
+  tokenUser: string | null;
+  tokenOrg: string | null;
+  /** The last time the feed answered (ISO), kept across restarts; null when never heard since this was kept. */
+  lastHeardAt: string | null;
+  /** When Genesys first refused the current token (ISO); null while it works. */
+  tokenExpiredAt: string | null;
+  /** Past pasted tokens, saved to expired, oldest first. */
+  tokenLives: TokenLife[];
+  /** What the feed last reported about its queues since start-up; null until it has loaded them. */
+  queues: QueueLoad | null;
   /** The org's floor is running. */
   running: boolean;
   feed: string | null;
@@ -61,8 +76,11 @@ export function orgStatus(org: OrgId): OrgStatus {
   const S = rt?.engine.S;
   let open = 0, acked = 0;
   for (const r of S?.ledger ?? []) if (r.status === "open") open++; else acked++;
+  const meta = tokenMeta(org);
   return {
-    org, name: o.name, region: o.region, token: !!genesysToken(org), tokenSavedAt: savedAt(org),
+    org, name: o.name, region: o.region, token: !!genesysToken(org), tokenSavedAt: meta.savedAt ?? savedAt(org),
+    tokenSavedBy: meta.savedBy, tokenUser: meta.tokenUser, tokenOrg: meta.genesysOrg, lastHeardAt: meta.lastHeardAt,
+    tokenExpiredAt: meta.expiredAt, tokenLives: meta.lives, queues: queueLoad(org),
     running: !!rt, feed: rt?.feed.kind ?? null, staleFor: S?.staleFor ?? 0, agentsLoading: S?.agentsLoading ?? false,
     agents: S?.agents.length ?? 0, open, acked,
   };

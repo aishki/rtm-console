@@ -10,12 +10,13 @@ import { CsvReplayFeed, REPLAY_SPEED, type ReplayExtras } from "@/lib/feed/CsvRe
 import { type GencloudConfig, GencloudFeed } from "@/lib/feed/GencloudFeed";
 import { type SimSeed, SimFeed, seedFromRoster, simulateReplies } from "@/lib/feed/SimFeed";
 import { pushBatch } from "./push";
+import { noteQueueLoad } from "./queueLoad";
 import { loadRoster, savePeople, saveRoster } from "./rosterCache";
 import { fileManagerCache } from "./cgsManagerCache";
 import { cgsManagerLookup } from "@/lib/directory/cgsManagers";
 import { loadQueueMap, queueMapRev } from "./queueMapStore";
 import type { QueueMapRow } from "@/lib/import/queueMap";
-import { genesysToken } from "./tokenStore";
+import { genesysToken, noteExpired, noteHeard } from "./tokenStore";
 import { ORGS, type OrgId, isOrgId, orgOf, queueMapFor, queueNamesFor } from "@/lib/orgs";
 import { notifySessionFloor } from "./floor";
 import { demoSeed } from "@/lib/feed/demoSeed";
@@ -121,6 +122,7 @@ const remembering = (feed: FeedSource, org: OrgId): FeedSource => ({
     ...h,
     onRoster(r) { saveRoster(r, org); h.onRoster(r); },
     onPeople(p) { savePeople(p, org); h.onPeople?.(p); },
+    onQueuesLoaded(q) { noteQueueLoad(org, q); h.onQueuesLoaded?.(q); },
   }),
 });
 
@@ -154,6 +156,7 @@ export const gencloudConfig = (org: OrgId): GencloudConfig => ({
   getQueueNames: () => queueNamesFor(loadQueueMap(), org),
   clientId: env().GENCLOUD_CLIENT_ID, clientSecret: env().GENCLOUD_CLIENT_SECRET,
   directory: cgsDirectory(),
+  onUnauthorized: () => noteExpired(org),
 });
 
 /** Keeps a Genesys floor's call-outs, incidents, strikes and shifts in the store. `day` is the floor date they belong to. */
@@ -342,7 +345,12 @@ export function startOrg(org: OrgId): Runtime {
   const running = registry.orgs[org];
   if (running) return running;
   const rt = (registry.orgs[org] = factories.gencloud(org));
-  rt.subscribe(batch => pushBatch(rt.engine.S, batch, true));
+  rt.subscribe(batch => {
+    pushBatch(rt.engine.S, batch, true);
+    // A second the feed answered in (the engine's stale counter is back at 0): kept, so the Developer area can say when
+    // the org was last heard from, across restarts too.
+    if (rt.engine.S.staleFor === 0) noteHeard(org);
+  });
   return rt;
 }
 

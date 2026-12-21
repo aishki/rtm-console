@@ -23,6 +23,8 @@ export async function POST(req: Request) {
   // may be the org with no token yet, which is what this saves. The session only gives the default org.
   const s = await readSession();
   const viewed = s && !("denied" in s) ? s.me.org : null;
+  // Who pasted it, for the Developer area: kept beside the token. Nobody when the session is not let in yet.
+  const savedBy = s && !("denied" in s) ? { domainId: s.me.domainId, name: s.me.name } : null;
   const body = await readJson(req);
   const secret = typeof body.secret === "string" ? body.secret : "";
   const token = typeof body.token === "string" ? body.token.trim().replace(/^Bearer\s+/i, "") : "";
@@ -74,7 +76,7 @@ export async function POST(req: Request) {
   }
   if (readable.length === 0) return deny(400, `${who ?? "This account"} is not allowed to read the watched queues' statistics in Genesys (analytics permission).`);
 
-  saveGenesysToken(org, token);
+  saveGenesysToken(org, token, undefined, { savedBy, tokenUser: who ?? null, genesysOrg: genesysOrg ?? null });
   // A token saved while the server runs brings its org up without a restart; a running org reconnects with it.
   if (orgRuntime(org)) restartGencloud(org); else startOrg(org);
   return Response.json({ ok: true, org, who: who ?? null, genesysOrg: genesysOrg ?? null, queues: readable.length, forbidden: forbidden.length });

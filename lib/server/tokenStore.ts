@@ -35,11 +35,100 @@ export function genesysToken(org: OrgId = DEFAULT_ORG, dir?: string, seeds: Part
   return token ?? (seeds[TOKEN_ENV[org]]?.trim().replace(/^Bearer\s+/i, "") || undefined);
 }
 
-export function saveGenesysToken(org: OrgId, token: string, dir?: string): void {
+/**
+ * What is known about an org's token besides the token itself, kept beside it (never the token). `savedBy`: who pasted it
+ * in RTM, null when nobody was signed in. `tokenUser`, `genesysOrg`: whose Genesys account the token is, as Genesys named
+ * it. `lastHeardAt`: the last time the org's feed answered, so it outlives a restart. `expiredAt`: when Genesys first
+ * refused this token (401), null while it works. `lives`: past pasted tokens, oldest first, for the pattern of how long one
+ * lasts (at most MAX_LIVES). ISO 8601 times.
+ */
+export interface TokenMeta {
+  savedAt: string | null;
+  savedBy: { domainId: string; name: string } | null;
+  tokenUser: string | null;
+  genesysOrg: string | null;
+  lastHeardAt: string | null;
+  expiredAt: string | null;
+  lives: TokenLife[];
+}
+/** One pasted token, from when it was saved to when Genesys first refused it. */
+export interface TokenLife { savedAt: string; expiredAt: string; tokenUser: string | null }
+export const MAX_LIVES = 20;
+const EMPTY_META: TokenMeta = { savedAt: null, savedBy: null, tokenUser: null, genesysOrg: null, lastHeardAt: null, expiredAt: null, lives: [] };
+
+export const metaFile = (org: OrgId, dir = DIR()): string => `${tokenFile(org, dir)}.meta.json`;
+
+const gm = globalThis as typeof globalThis & { __rtmTokenMeta?: Map<string, TokenMeta>; __rtmHeardWritten?: Map<string, number> };
+const metas = (gm.__rtmTokenMeta ??= new Map<string, TokenMeta>());
+const heardWritten = (gm.__rtmHeardWritten ??= new Map<string, number>());
+
+/** An org's token facts: from memory, else its file; all null when nothing was ever kept. */
+export function tokenMeta(org: OrgId, dir?: string): TokenMeta {
+  const file = metaFile(org, dir);
+  const hit = !dir && metas.get(file);
+  if (hit) return hit;
+  let m: TokenMeta = EMPTY_META;
+  try { m = { ...EMPTY_META, ...(JSON.parse(readFileSync(file, "utf8")) as Partial<TokenMeta>) }; } catch { /* none kept yet */ }
+  if (!dir) metas.set(file, m);
+  return m;
+}
+
+function writeMeta(org: OrgId, m: TokenMeta, dir?: string): void {
+  const file = metaFile(org, dir);
+  if (!dir) metas.set(file, m);
+  try {
+    mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(file, JSON.stringify(m), { encoding: "utf8", mode: 0o600 });
+  } catch (e) {
+    console.warn(`Could not keep the ${org} token's details: ${e instanceof Error ? e.message : "unknown error"}`);
+  }
+}
+
+/** How often, at most, the last-heard time is written to disk (it is kept in memory every second). */
+export const HEARD_WRITE_MS = 60_000;
+
+/**
+ * The org's feed answered at `at`. Written to disk at most once a minute; a restart loses under a minute of it. Heard
+ * again after a refusal with no new token, the refusal was not the token dying: it is taken back, at once.
+ */
+export function noteHeard(org: OrgId, at = new Date(), dir?: string): void {
+  const was = tokenMeta(org, dir);
+  const m = { ...was, lastHeardAt: at.toISOString() };
+  const key = metaFile(org, dir);
+  if (was.expiredAt && at.getTime() > Date.parse(was.expiredAt)) {
+    const last = was.lives[was.lives.length - 1];
+    writeMeta(org, { ...m, expiredAt: null, lives: last?.expiredAt === was.expiredAt ? was.lives.slice(0, -1) : was.lives }, dir);
+    heardWritten.set(key, at.getTime());
+    return;
+  }
+  if (at.getTime() - (heardWritten.get(key) ?? 0) >= HEARD_WRITE_MS) {
+    heardWritten.set(key, at.getTime());
+    writeMeta(org, m, dir);
+  } else if (!dir) metas.set(key, m);
+}
+
+/**
+ * Genesys refused the org's token at `at` (401). The first refusal is its expiry; later ones change nothing. A pasted
+ * token's life (saved to expired) is added to `lives`, the oldest dropped past MAX_LIVES. Written at once.
+ */
+export function noteExpired(org: OrgId, at = new Date(), dir?: string): void {
+  const m = tokenMeta(org, dir);
+  if (m.expiredAt) return;
+  const expiredAt = at.toISOString();
+  const lives = m.savedAt ? [...m.lives, { savedAt: m.savedAt, expiredAt, tokenUser: m.tokenUser }].slice(-MAX_LIVES) : m.lives;
+  writeMeta(org, { ...m, expiredAt, lives }, dir);
+}
+
+export function saveGenesysToken(
+  org: OrgId, token: string, dir?: string,
+  details: Pick<TokenMeta, "savedBy" | "tokenUser" | "genesysOrg"> = { savedBy: null, tokenUser: null, genesysOrg: null },
+  now = new Date(),
+): void {
   const file = tokenFile(org, dir), t = token.trim();
   mkdirSync(path.dirname(file), { recursive: true });
   writeFileSync(file, t, { encoding: "utf8", mode: 0o600 });
   if (!dir) cached.set(file, t || null);
+  writeMeta(org, { ...tokenMeta(org, dir), ...details, savedAt: now.toISOString(), expiredAt: null }, dir);
 }
 
 /** True when `secret` matches the configured admin secret. An unset secret matches nothing. */

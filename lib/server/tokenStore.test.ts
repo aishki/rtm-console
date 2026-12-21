@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { genesysToken, saveGenesysToken, tokenFile, validAdminSecret } from "./tokenStore";
+import { HEARD_WRITE_MS, MAX_LIVES, genesysToken, metaFile, noteExpired, noteHeard, saveGenesysToken, tokenFile, tokenMeta, validAdminSecret } from "./tokenStore";
 
 describe("genesys token store", () => {
   const dirs: string[] = [];
@@ -31,6 +31,64 @@ describe("genesys token store", () => {
 
   it("is undefined with neither a saved token nor GENESYS_TOKEN", () => {
     expect(genesysToken("commercial", tmpDir(), {})).toBeUndefined();
+  });
+
+  it("keeps who saved a token, whose account it is and when, beside it and without the token", () => {
+    const dir = tmpDir();
+    expect(tokenMeta("gbd", dir)).toEqual({ savedAt: null, savedBy: null, tokenUser: null, genesysOrg: null, lastHeardAt: null, expiredAt: null, lives: [] });
+    const at = new Date("2026-12-18T10:00:00Z");
+    saveGenesysToken("gbd", "secret-token", dir, { savedBy: { domainId: "AG12345", name: "Rowan Vale" }, tokenUser: "Juno Park", genesysOrg: "Anthem GBD" }, at);
+    expect(tokenMeta("gbd", dir)).toEqual({ savedAt: at.toISOString(), savedBy: { domainId: "AG12345", name: "Rowan Vale" }, tokenUser: "Juno Park", genesysOrg: "Anthem GBD", lastHeardAt: null, expiredAt: null, lives: [] });
+    expect(readFileSync(metaFile("gbd", dir), "utf8")).not.toContain("secret-token");
+  });
+
+  it("keeps the first refusal as the expiry and each pasted token's life, until a new token", () => {
+    const dir = tmpDir();
+    const saved = new Date("2026-12-17T09:00:00Z"), dead = new Date("2026-12-18T09:05:00Z");
+    saveGenesysToken("gbd", "tok", dir, { savedBy: null, tokenUser: "Juno Park", genesysOrg: null }, saved);
+    noteExpired("gbd", dead, dir);
+    noteExpired("gbd", new Date(dead.getTime() + 5_000), dir);
+    expect(tokenMeta("gbd", dir).expiredAt).toBe(dead.toISOString());
+    expect(tokenMeta("gbd", dir).lives).toEqual([{ savedAt: saved.toISOString(), expiredAt: dead.toISOString(), tokenUser: "Juno Park" }]);
+    saveGenesysToken("gbd", "tok2", dir, undefined, new Date("2026-12-18T10:00:00Z"));
+    expect(tokenMeta("gbd", dir).expiredAt).toBeNull();
+    expect(tokenMeta("gbd", dir).lives).toHaveLength(1);
+  });
+
+  it("takes a refusal back when the same token is heard again, and keeps at most MAX_LIVES", () => {
+    const dir = tmpDir();
+    const t = (h: number) => new Date(Date.UTC(2026, 11, 1, h));
+    saveGenesysToken("specialty", "tok", dir, undefined, t(0));
+    noteExpired("specialty", t(1), dir);
+    noteHeard("specialty", t(2), dir);
+    expect(tokenMeta("specialty", dir)).toMatchObject({ expiredAt: null, lives: [], lastHeardAt: t(2).toISOString() });
+    for (let i = 0; i < MAX_LIVES + 3; i++) {
+      saveGenesysToken("specialty", "tok", dir, undefined, t(10 + 2 * i));
+      noteExpired("specialty", t(11 + 2 * i), dir);
+    }
+    const lives = tokenMeta("specialty", dir).lives;
+    expect(lives).toHaveLength(MAX_LIVES);
+    expect(lives[0].savedAt).toBe(t(16).toISOString());
+  });
+
+  it("a token from the server settings gets an expiry but no life (its start is unknown)", () => {
+    const dir = tmpDir();
+    noteExpired("commercial", new Date("2026-12-18T00:00:00Z"), dir);
+    expect(tokenMeta("commercial", dir)).toMatchObject({ expiredAt: "2026-12-18T00:00:00.000Z", lives: [] });
+  });
+
+  it("writes the last-heard time at most once a minute, and a new token keeps it", () => {
+    const dir = tmpDir();
+    const t0 = new Date("2026-12-18T10:00:00Z");
+    noteHeard("specialty", t0, dir);
+    expect(tokenMeta("specialty", dir).lastHeardAt).toBe(t0.toISOString());
+    noteHeard("specialty", new Date(t0.getTime() + 5_000), dir);
+    expect(tokenMeta("specialty", dir).lastHeardAt).toBe(t0.toISOString()); // not written yet
+    const t1 = new Date(t0.getTime() + HEARD_WRITE_MS);
+    noteHeard("specialty", t1, dir);
+    expect(tokenMeta("specialty", dir).lastHeardAt).toBe(t1.toISOString());
+    saveGenesysToken("specialty", "tok", dir);
+    expect(tokenMeta("specialty", dir).lastHeardAt).toBe(t1.toISOString());
   });
 });
 

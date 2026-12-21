@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 // No Genesys here: org, simulator and demo runtimes are fakes (__setRuntimeFactoryForTests), tokens
 // are whatever each test says, and pushBatch is a spy.
 vi.mock("./push", () => ({ pushBatch: vi.fn() }));
-vi.mock("./tokenStore", () => ({ genesysToken: vi.fn() }));
+vi.mock("./tokenStore", () => ({ genesysToken: vi.fn(), noteHeard: vi.fn() }));
 
 import { createEngine } from "@/lib/engine/engine";
 import type { ReplayEvent } from "@/lib/csv/parse";

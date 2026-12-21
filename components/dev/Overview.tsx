@@ -6,7 +6,7 @@ import { DATA_OUT_USD_PER_GB, type LogKind, STALE_AFTER, dataOutCost, sentToday,
 import { FeedPill } from "@/components/chrome/ContextBar";
 import { useOpenCounts } from "@/lib/client/hooks";
 import type { DevStatus, OrgStatus } from "@/lib/server/devStatus";
-import { C, Card, Dot, NotYet, type TileProps, Tile, fmtBytes, fmtNum, fmtUsd, since } from "./ui";
+import { C, Card, Dot, NotYet, type TileProps, Tile, fmtBytes, fmtNum, fmtUsd, ago, since } from "./ui";
 
 /** Past this estimated AWS charge for one day's stream traffic a developer is warned. Early December 2026 ran at about $25 a day. */
 export const COST_WARN_USD = 10;
@@ -41,7 +41,7 @@ function feedTile(o: OrgStatus, history: DevStatus[]): TileProps {
     };
   }
   const stale = o.staleFor >= STALE_AFTER;
-  const saved = o.tokenSavedAt ? `token saved ${since(o.tokenSavedAt)} ago` : "token from the server settings";
+  const saved = o.tokenSavedAt ? `token saved ${ago(o.tokenSavedAt)} ago` : "token from the server settings";
   return {
     name, color: stale ? C.amber : C.green, state: stale ? `silent ${o.staleFor}s` : o.agentsLoading ? "Loading" : "Live",
     value: `${fmtNum(o.agents)} agents`, spark, note: saved, action: { label: stale ? "Fix token" : "Refresh", href: "/developer/feeds" },
