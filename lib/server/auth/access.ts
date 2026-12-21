@@ -5,6 +5,9 @@ import { accessLock } from "./accessLock";
 import { fallbackAdmins } from "./fallback";
 import type { Me } from "./sessions";
 import { groupRole } from "@/lib/engine/identity";
+import { type QueueSpot, reachByDomainId } from "@/lib/engine/accessPlaces";
+import type { Floor } from "@/lib/engine/scope";
+import type { Place } from "@/lib/types";
 import { ROLE_LABEL } from "@/lib/client/accessText";
 import { type FileRow, parseAccessCsv, planImport } from "@/lib/access/csvImport";
 
@@ -113,8 +116,15 @@ export const HISTORY_ROWS = 100;
 /** At most this many CGSAuth name lookups at once. */
 export const NAME_LOOKUPS = 10;
 
-export interface AccessDeps { cgs: CgsOne | null; cgsAuth: CgsAuth | null }
-export interface Person { domainId: string; name: string | null; source: "cgsone" | "settings" }
+/** `floors`: the connected orgs' floors, which give Managers, Team Leads and agents their Towers, LOBs and queues (none when left out). */
+export interface AccessDeps { cgs: CgsOne | null; cgsAuth: CgsAuth | null; floors?: { floor: Pick<Floor, "agents" | "people" | "members"> | null }[] }
+/**
+ * Someone on an access list. `places`, for Managers, Team Leads and agents only: the Towers, Sub-Towers and LOBs the floors put
+ * them in (an agent's queues; a leader's agents); empty when on a floor with no mapped queues; null when on no floor (they
+ * cannot sign in until they are). `spots`: their queues, each with its agent's Tower and LOB, under the same rules. Admins and
+ * Senior Leaders have neither: they see every tower.
+ */
+export interface Person { domainId: string; name: string | null; source: "cgsone" | "settings"; places?: Place[] | null; spots?: QueueSpot[] | null }
 export interface HistoryRow {
   action: "grant" | "revoke";
   role: AccessRole;
@@ -200,12 +210,17 @@ export async function accessView(deps: AccessDeps, adjust: Adjust[] = []): Promi
     deps.cgsAuth,
   );
   const person = (source: Person["source"]) => (domainId: string): Person => ({ domainId, name: names.get(domainId) ?? null, source });
+  const reach = reachByDomainId(deps.floors ?? []);
+  const placed = (domainId: string): Person => {
+    const r = reach.get(domainId);
+    return { ...person("cgsone")(domainId), places: r?.places ?? null, spots: r?.spots ?? null };
+  };
   return {
     admins: [...fromCgsOne.map(person("cgsone")), ...fallback.map(person("settings"))],
     seniors: [...sets.senior].map(person("cgsone")),
-    mgrs: [...sets.mgr].map(person("cgsone")),
-    tls: [...sets.tl].map(person("cgsone")),
-    agents: [...sets.agent].map(person("cgsone")),
+    mgrs: [...sets.mgr].map(placed),
+    tls: [...sets.tl].map(placed),
+    agents: [...sets.agent].map(placed),
     history: rows.map(r => ({
       action: r.action,
       role: r.role,
@@ -331,7 +346,7 @@ async function openImport(me: Me, text: string, deps: AccessDeps): Promise<{ ref
   if (!cgsAuth) return { refused: refuse(503, CHANGE_UNREACHABLE_TEXT) };
   const file = parseAccessCsv(text);
   if (!file.ok) return { refused: refuse(400, file.error) };
-  return { deps: { cgs, cgsAuth }, rows: file.rows, roster: await cgsAuth.roster(file.rows.map(r => r.domainId)) };
+  return { deps: { cgs, cgsAuth, floors: deps.floors }, rows: file.rows, roster: await cgsAuth.roster(file.rows.map(r => r.domainId)) };
 }
 
 const BARRED: Partial<Record<Standing, string>> = { terminated: TERMINATED_TEXT, inactive: INACTIVE_TEXT };
@@ -400,7 +415,7 @@ export async function importRequest(me: Me, text: string, deps: AccessDeps): Pro
       if (error) return { ...row, outcome: "failed", reason: error };
       return added.has(row.domainId) ? { ...row, outcome: "added" } : { ...row, outcome: "skipped", reason: alreadyText(access) };
     });
-    const after = { cgs, cgsAuth };
+    const after = { cgs, cgsAuth, floors: deps.floors };
     const lists = changes.length || failed.size ? await viewAfter(changes, after) : await accessView(after);
     return { status: 200, body: { rows, page: { ...lists, canChange: mayChangeAccess(me) } } };
   });

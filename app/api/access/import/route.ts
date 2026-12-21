@@ -1,6 +1,7 @@
 import { importRequest } from "@/lib/server/auth/access";
 import { cgsAuth } from "@/lib/server/auth/cgsauth";
 import { cgsOne } from "@/lib/server/auth/cgsone";
+import { orgFloors } from "@/lib/server/runtime";
 import { signedIn } from "@/lib/server/guard";
 import { uploadedAccessCsv } from "@/lib/server/upload";
 
@@ -10,6 +11,6 @@ export async function POST(req: Request) {
   if (session instanceof Response) return session;
   const text = await uploadedAccessCsv(req);
   if (text instanceof Response) return text;
-  const r = await importRequest(session.me, text, { cgs: cgsOne(), cgsAuth: cgsAuth() });
+  const r = await importRequest(session.me, text, { cgs: cgsOne(), cgsAuth: cgsAuth(), floors: orgFloors() });
   return Response.json(r.body, { status: r.status });
 }
