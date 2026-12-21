@@ -153,12 +153,12 @@ function QueueColumnsHelp() {
           ))}
         </tbody>
       </table>
-      <p className="m-0 mt-2 text-xs text-[#a59cbf]">After a release or a region change, compare Watched with the Genesys console. If they differ, the other columns say why, and the list under the table names each queue not pulled, including map rows for orgs RTM has no feed for.</p>
+      <p className="m-0 mt-2 text-xs text-[#a59cbf]">After a release or a region change, compare Watched with the Genesys console. If they differ, the other columns say why, and the list under the table names each queue not pulled, including map rows for orgs RTM has no feed for. Queues with a blank Org are listed on their own: every org looks for them, so they show as not in this org under the orgs that don&apos;t have them.</p>
     </>
   );
 }
 
-function QueuesByRegion({ orgs, other }: { orgs: OrgStatus[]; other: OtherOrgQueues[] }) {
+function QueuesByRegion({ orgs, other, noOrg }: { orgs: OrgStatus[]; other: OtherOrgQueues[]; noOrg: string[] }) {
   const regions = queuesByRegion(orgs);
   const th = "pb-2 text-right font-medium";
   const td = "num py-2 text-right font-mono text-[#d6d0e6]";
@@ -211,6 +211,10 @@ function QueuesByRegion({ orgs, other }: { orgs: OrgStatus[]; other: OtherOrgQue
         name="Orgs RTM does not watch" groups={other.map(g => ({ why: g.org, names: g.queues }))}
         note="in the queue map, but RTM has no feed for these orgs"
       />
+      <NotPulledList
+        name="No Org in the queue map" groups={noOrg.length ? [{ why: "Blank Org", names: noOrg }] : []} label="to fix"
+        heading="Queue map: queues with no Org" note="every org looks for these; fill in the Org column and upload the map again"
+      />
     </Card>
   );
 }
@@ -219,13 +223,13 @@ function QueuesByRegion({ orgs, other }: { orgs: OrgStatus[]; other: OtherOrgQue
  * The queues one org's feed is not pulling, named under each reason, folded until opened (a wrong-region token can leave
  * out hundreds). Copy puts them all on the clipboard, one a line. Nothing shows when every queue is pulled.
  */
-function NotPulledList({ name, groups, note }: { name: string; groups: ReturnType<typeof notPulled>; note?: string }) {
+function NotPulledList({ name, groups, note, label = "not pulled", heading }: { name: string; groups: ReturnType<typeof notPulled>; note?: string; label?: string; heading?: string }) {
   const [copied, setCopied] = useState(false);
   if (!groups.length) return null;
   const total = groups.reduce((n, g) => n + g.names.length, 0);
   const copy = async () => {
     try {
-      await navigator.clipboard.writeText(notPulledText(name, groups));
+      await navigator.clipboard.writeText(notPulledText(name, groups, heading));
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
     } catch { /* clipboard refused (not focused, or not allowed): the names are still on screen to select */ }
@@ -237,7 +241,7 @@ function NotPulledList({ name, groups, note }: { name: string; groups: ReturnTyp
           <path d="m2.2 4.3 3.8 3.8 3.8-3.8" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
         </svg>
         <span className="font-semibold text-[#ece8f6]">{name}</span>
-        <span style={{ color: C.amber }}>{fmtNum(total)} queue{total === 1 ? "" : "s"} not pulled</span>
+        <span style={{ color: C.amber }}>{fmtNum(total)} queue{total === 1 ? "" : "s"} {label}</span>
         <span className="hidden text-[#8d84a6] sm:inline">· {note ?? groups.map(g => `${fmtNum(g.names.length)} ${g.why.toLowerCase()}`).join(" · ")}</span>
       </summary>
       <div className="flex flex-col gap-3 border-t border-[#2a2045] px-3.5 py-3">
@@ -314,7 +318,7 @@ export function Feeds() {
       <div className="flex flex-wrap items-stretch gap-3.5">
         {s.orgs.map(o => <OrgCard key={o.org} o={o} />)}
       </div>
-      <QueuesByRegion orgs={s.orgs} other={s.otherOrgs ?? []} />
+      <QueuesByRegion orgs={s.orgs} other={s.otherOrgs ?? []} noOrg={s.noOrg ?? []} />
       <TokenLives orgs={s.orgs} />
       <div className="flex flex-wrap items-stretch gap-3.5">
         <Card title="Stream to browsers" sub="one live connection per open RTM tab" className="flex-[1_1_340px]">
