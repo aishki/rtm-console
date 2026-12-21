@@ -132,6 +132,8 @@ export interface QueueMapResult {
   unmappedWatched: string[];
   skipped: { row: number; reason: string }[];
   duplicates: { queue: string; kept: string; dropped: string }[];
+  /** The upload's queues for orgs the console does not watch: saved, but no feed pulls them. */
+  otherOrgs: { org: string; queues: number }[];
 }
 
 export interface Perms {

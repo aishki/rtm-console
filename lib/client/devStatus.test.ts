@@ -9,7 +9,7 @@ const org = (o: Partial<OrgStatus> = {}): OrgStatus => ({
 const status = (o: Partial<DevStatus> = {}, orgs: OrgStatus[] = [org()]): DevStatus => ({
   at: "2026-12-17T14:00:00.000Z",
   server: { startedAt: "2026-12-17T08:00:00.000Z", rssMb: 300, heapMb: 120, node: "v22.0.0", commit: "abc1234", store: "postgres" },
-  orgs, streams: { open: 3, opened: 10, sent: [] },
+  orgs, otherOrgs: [], streams: { open: 3, opened: 10, sent: [] },
   writes: { queued: 0, failing: 0, dropped: 0, lastProblem: null }, db: null, dbError: null, ...o,
 });
 

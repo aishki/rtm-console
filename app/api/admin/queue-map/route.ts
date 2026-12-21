@@ -1,5 +1,6 @@
 import { readSheets } from "@/lib/import/xlsx";
 import { mergeQueueMap, parseQueueMap } from "@/lib/import/queueMap";
+import { otherOrgQueues } from "@/lib/orgs";
 import { queueKey } from "@/lib/queueStats";
 import { actorOf, authorizeFor, deny } from "@/lib/server/guard";
 import { loadQueueMap, saveQueueMap } from "@/lib/server/queueMapStore";
@@ -42,6 +43,7 @@ export async function POST(req: Request) {
     unmappedWatched,
     skipped: parsed.skipped,
     duplicates: parsed.duplicates,
+    otherOrgs: otherOrgQueues(parsed.rows).map(g => ({ org: g.org, queues: g.queues.length })),
   };
   return Response.json(result);
 }

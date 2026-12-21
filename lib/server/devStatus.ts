@@ -1,6 +1,7 @@
 import { execSync } from "node:child_process";
 import { statSync } from "node:fs";
-import { ORGS, type OrgId } from "@/lib/orgs";
+import { ORGS, type OrgId, type OtherOrgQueues, otherOrgQueues } from "@/lib/orgs";
+import { loadQueueMap } from "./queueMapStore";
 import type { DbStats, WriteStats } from "@/lib/store/store";
 import type { QueueLoad } from "@/lib/feed/FeedSource";
 import { queueLoad } from "./queueLoad";
@@ -49,6 +50,8 @@ export interface DevStatus {
   at: string;
   server: { startedAt: string; rssMb: number; heapMb: number; node: string; commit: string | null; store: "memory" | "postgres" };
   orgs: OrgStatus[];
+  /** Queue map rows for orgs the console does not watch: saved, never pulled. */
+  otherOrgs: OtherOrgQueues[];
   /** Browser streams; `sent` is bytes written to them per Eastern day, last 7 days, since this process started. */
   streams: { open: number; opened: number; sent: { day: string; bytes: number }[] };
   writes: WriteStats | null;
@@ -101,6 +104,7 @@ export async function devStatus(now = new Date()): Promise<DevStatus> {
       node: process.version, commit: headCommit(), store: s.kind,
     },
     orgs: ORGS.map(o => orgStatus(o.id)),
+    otherOrgs: otherOrgQueues(loadQueueMap()),
     streams: streamCounts(),
     writes: s.writeStats?.() ?? null,
     db, dbError,
