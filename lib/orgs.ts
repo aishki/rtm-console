@@ -1,4 +1,5 @@
 import type { QueueMapRow } from "@/lib/import/queueMap";
+import { queueKey } from "@/lib/queueStats";
 
 // The Genesys organizations the console can watch, one at a time. Each lives in a region with its
 // own API address, and has its own token, users and queues. Shared by the server and the dev bar.
@@ -53,5 +54,21 @@ export function otherOrgQueues(rows: QueueMapRow[]): OtherOrgQueues[] {
     .sort((a, b) => b.queues.length - a.queues.length || a.org.localeCompare(b.org));
 }
 
+/** The queue map's queues with a blank Org, once each, A to Z: every org's feed looks for them, so all but one say they are not in the org. */
+export function noOrgQueues(rows: QueueMapRow[]): string[] {
+  const out = new Map<string, string>();
+  for (const r of rows) if (!r.org?.trim() && !out.has(queueKey(r.queue))) out.set(queueKey(r.queue), r.queue.trim());
+  return [...out.values()].sort((a, b) => a.localeCompare(b));
+}
+
 /** The queue map's queues for an org. */
 export const queueNamesFor = (rows: QueueMapRow[], org: OrgId): string[] => queueMapFor(rows, org).map(r => r.queue);
+
+/** The orgs whose set of queues differs between two queue maps: the feeds that must reconnect to watch the new one. */
+export function orgsWithChangedQueues(before: QueueMapRow[], after: QueueMapRow[]): OrgId[] {
+  const keys = (rows: QueueMapRow[], org: OrgId) => new Set(queueNamesFor(rows, org).map(queueKey));
+  return ORGS.map(o => o.id).filter(id => {
+    const a = keys(before, id), b = keys(after, id);
+    return a.size !== b.size || [...b].some(q => !a.has(q));
+  });
+}

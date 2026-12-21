@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { otherOrgQueues, queueNamesFor } from "./orgs";
+import { noOrgQueues, orgsWithChangedQueues, otherOrgQueues, queueNamesFor } from "./orgs";
 
 describe("an org's queues", () => {
   const rows = [
@@ -24,5 +24,29 @@ describe("an org's queues", () => {
       { org: "Elsewhere", queues: ["ELS_1"] },
     ]);
     expect(otherOrgQueues(rows)).toEqual([]);
+  });
+
+  it("finds rows with a blank Org, each queue once, A to Z", () => {
+    const row = (queue: string, org?: string) => ({ tower: "T", subTower: "S", lob: "L", queue, org });
+    expect(noOrgQueues([...rows, row("B_1 "), row("b_1"), row("A_1", " "), row("OTH", "Other Org")])).toEqual(["A_1", "ANY_1", "B_1"]);
+    expect(noOrgQueues([row("COM_1", "Anthem Commercial")])).toEqual([]);
+  });
+});
+
+describe("the orgs whose queues an upload changes", () => {
+  const row = (queue: string, org?: string, lob = "L") => ({ tower: "T", subTower: "S", lob, queue, org });
+
+  it("are the ones a queue leaves when its blank Org is filled in", () => {
+    expect(orgsWithChangedQueues([row("Q1"), row("G1", "Anthem GBD")], [row("Q1", "Anthem Commercial"), row("G1", "Anthem GBD")])).toEqual(["gbd", "specialty"]);
+  });
+  it("are both orgs when a queue moves between them", () => {
+    expect(orgsWithChangedQueues([row("Q1", "Anthem Commercial")], [row("Q1", "Anthem GBD")])).toEqual(["commercial", "gbd"]);
+  });
+  it("are the org a queue is added to or removed from", () => {
+    expect(orgsWithChangedQueues([], [row("Q1", "Anthem Specialty")])).toEqual(["specialty"]);
+    expect(orgsWithChangedQueues([row("Q1", "Anthem Specialty")], [])).toEqual(["specialty"]);
+  });
+  it("are none when only the LOB, the order or the spelling changes", () => {
+    expect(orgsWithChangedQueues([row("Q1", "Anthem GBD"), row("Q2", "Anthem GBD")], [row("q2 ", "anthem-gbd", "New"), row("Q1", "Anthem GBD")])).toEqual([]);
   });
 });

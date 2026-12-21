@@ -82,6 +82,14 @@ export function QueueMapDialog({ onClose }: { onClose: () => void }) {
                 <ul className="m-0 flex list-disc flex-col gap-0.5 pl-5">{result.otherOrgs.map(g => <li key={g.org}>{g.org}: {count(g.queues, "queue")}</li>)}</ul>
               </div>
             )}
+            {result.noOrg?.length > 0 && (
+              <div className="flex flex-col gap-1 text-[13px] leading-normal text-warning-text">
+                <span className="font-semibold">
+                  {count(result.noOrg.length, "queue")} with no Org: saved, but every org looks for {result.noOrg.length === 1 ? "it" : "them"}. Fill in the Org column and upload again.
+                </span>
+                <ul className="m-0 flex max-h-[120px] list-disc flex-col gap-0.5 overflow-auto pl-5">{result.noOrg.map(q => <li key={q}>{q}</li>)}</ul>
+              </div>
+            )}
             {result.unmappedWatched.length > 0 && (
               <div className="flex flex-col gap-1 text-[13px] leading-normal text-strong">
                 <span className="font-semibold">{count(result.unmappedWatched.length, "watched queue")} not in the mapping, shown under Unmapped</span>

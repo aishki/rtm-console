@@ -34,8 +34,8 @@ export function notPulled(q: QueueLoad | null): NotPulled[] {
 }
 
 /** The names, one a line under a heading per reason, for pasting into a chat or a ticket. */
-export const notPulledText = (org: string, groups: NotPulled[]): string =>
-  [`${org}: queues not pulled`, ...groups.flatMap(g => ["", `${g.why} (${g.names.length})`, ...g.names])].join("\n");
+export const notPulledText = (org: string, groups: NotPulled[], heading = `${org}: queues not pulled`): string =>
+  [heading, ...groups.flatMap(g => ["", `${g.why} (${g.names.length})`, ...g.names])].join("\n");
 
 export interface RegionQueues { region: string; orgs: number; reported: number; mapped: number; watched: number; notInOrg: number; forbidden: number; withMembers: number }
 
