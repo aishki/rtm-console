@@ -39,7 +39,10 @@ function Check({ on }: { on: boolean }) {
 export function MultiSelect<T extends string>({ value, onChange, options, anyLabel, countLabel, className = "", ...aria }: Props<T>) {
   const id = useId();
   const rootRef = useRef<HTMLDivElement>(null);
-  const [open, setOpen] = useState(false);
+  const [open, setOpenNow] = useState(false);
+  // The list stays in the page once opened, so it can fade out as well as in.
+  const [mounted, setMounted] = useState(false);
+  const setOpen = (next: boolean | ((o: boolean) => boolean)) => { setMounted(true); setOpenNow(next); };
   // Row 0 is the "any" row; option i sits at row i + 1.
   const [active, setActive] = useState(0);
 
@@ -105,12 +108,13 @@ export function MultiSelect<T extends string>({ value, onChange, options, anyLab
           <path d="m2.2 4.3 3.8 3.8 3.8-3.8" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
         </svg>
       </button>
-      {open && (
+      {mounted && (
         <div
-          id={id} role="listbox" aria-multiselectable="true" aria-label={aria["aria-label"]}
+          id={id} role="listbox" aria-multiselectable="true" aria-label={aria["aria-label"]} inert={!open}
           // Keeps focus on the trigger, which owns the keyboard.
           onMouseDown={e => e.preventDefault()}
-          className="absolute left-0 top-[calc(100%+4px)] z-[110] max-h-[360px] min-w-full max-w-[min(480px,90vw)] overflow-auto rounded-8 border border-purple bg-white py-1 font-brand text-sm shadow-[0_12px_32px_rgba(35,30,51,0.16)]"
+          // Fades and drops in (from a little above, on first open too); shutting, it fades back up and then hides.
+          className={`origin-top transition-[opacity,translate,scale,visibility] duration-[180ms] ease-[cubic-bezier(0.65,0,0.35,1)] motion-reduce:transition-none starting:-translate-y-1 starting:scale-[0.98] starting:opacity-0 ${open ? "visible translate-y-0 scale-100 opacity-100" : "invisible pointer-events-none -translate-y-1 scale-[0.98] opacity-0"} absolute left-0 top-[calc(100%+4px)] z-[110] max-h-[360px] min-w-full max-w-[min(480px,90vw)] overflow-auto rounded-8 border border-purple bg-white py-1 font-brand text-sm shadow-[0_12px_32px_rgba(35,30,51,0.16)]`}
         >
           {row(0, picked.length === 0, anyLabel)}
           {options.map((o, i) => (

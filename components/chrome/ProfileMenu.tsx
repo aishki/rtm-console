@@ -1,6 +1,7 @@
 "use client";
 
 import { type KeyboardEvent, useEffect, useId, useRef, useState } from "react";
+import { useFadeShut } from "@/components/ui/useFadeShut";
 import { ROLE_LABEL } from "@/lib/engine/rules";
 import { signOut } from "@/lib/client/api";
 import { useConsole } from "@/lib/client/store";
@@ -19,27 +20,28 @@ export function ProfileMenu() {
   const [leaving, setLeaving] = useState(false);
   const boxRef = useRef<HTMLDivElement>(null);
   const btnRef = useRef<HTMLButtonElement>(null);
+  const { shut, reopen, fading } = useFadeShut(boxRef, setOpen);
 
   useEffect(() => {
     if (!open) return;
-    const outside = (e: MouseEvent) => { if (!boxRef.current?.contains(e.target as Node)) setOpen(false); };
+    const outside = (e: MouseEvent) => { if (!boxRef.current?.contains(e.target as Node)) shut(); };
     document.addEventListener("mousedown", outside);
     boxRef.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
     return () => document.removeEventListener("mousedown", outside);
-  }, [open]);
+  }, [open, shut]);
 
   if (!me) return null;
   const initials = me.name.split(/\s+/).filter(Boolean).map(w => w[0]).join("").slice(0, 2).toUpperCase();
   const viewingAs = view && view.role !== me.role ? ROLE_LABEL[view.role] : null;
 
-  const close = () => { setOpen(false); btnRef.current?.focus(); };
+  const close = () => { shut(); btnRef.current?.focus(); };
   const onMenuKey = (e: KeyboardEvent<HTMLDivElement>) => {
     const items = [...(boxRef.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? [])];
     const at = items.indexOf(document.activeElement as HTMLElement);
     const go = (i: number) => items[(i + items.length) % items.length]?.focus();
     const keys: Record<string, () => void> = {
       ArrowDown: () => go(at + 1), ArrowUp: () => go(at - 1), Home: () => go(0), End: () => go(items.length - 1),
-      Escape: close, Tab: () => setOpen(false),
+      Escape: close, Tab: shut,
     };
     const run = keys[e.key];
     if (!run) return;
@@ -52,7 +54,7 @@ export function ProfileMenu() {
       <button
         ref={btnRef} type="button" aria-haspopup="menu" aria-expanded={open} aria-controls={open ? id : undefined}
         aria-label={`Account: ${me.name}`}
-        onClick={() => setOpen(!open)}
+        onClick={() => { if (open && !fading()) shut(); else { reopen(); setOpen(true); } }}
         onKeyDown={e => { if (e.key === "ArrowDown" && !open) { e.preventDefault(); setOpen(true); } }}
         className={`-mr-2 flex items-center gap-3 rounded-8 py-1.5 pl-1.5 pr-2 text-left outline-none transition-colors duration-200 ease-standard hover:bg-pale-purple focus-visible:shadow-[0_0_0_2px_var(--purple)] ${open ? "bg-pale-purple" : ""}`}
       >
@@ -68,7 +70,7 @@ export function ProfileMenu() {
       {open && (
         <div
           id={id} role="menu" aria-label="Account" onKeyDown={onMenuKey}
-          className="absolute right-0 top-[calc(100%+6px)] z-[110] flex w-[260px] max-w-[calc(100vw-32px)] origin-top-right animate-[menu-in_120ms_ease-out] flex-col rounded-8 border border-hairline bg-white py-1 text-left font-brand text-[13px] text-ink shadow-[0_12px_32px_rgba(35,30,51,0.16)]"
+          className="absolute right-0 top-[calc(100%+6px)] z-[110] flex w-[260px] max-w-[calc(100vw-32px)] origin-top-right animate-[menu-in_180ms_cubic-bezier(0.65,0,0.35,1)] flex-col rounded-8 border border-hairline bg-white py-1 text-left font-brand text-[13px] text-ink shadow-[0_12px_32px_rgba(35,30,51,0.16)]"
         >
           <div className="flex items-center gap-3 px-3 pb-2.5 pt-2">
             <span aria-hidden="true" className="flex h-9 w-9 shrink-0 items-center justify-center rounded-30 bg-primary-300 text-[13px] font-semibold text-purple">{initials}</span>
