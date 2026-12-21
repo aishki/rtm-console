@@ -17,6 +17,26 @@ export function queueLoadText(q: QueueLoad | null): string {
 export const queuesShort = (q: QueueLoad | null): boolean =>
   !!q && (notInOrg(q) > 0 || q.forbidden > 0 || (q.withMembers !== null && q.withMembers < q.watched));
 
+/** One reason some queues are not pulled, with their names, A to Z. */
+export interface NotPulled { why: string; names: string[] }
+
+/**
+ * The queues an org's feed is not pulling, by reason, leaving out reasons with none: mapped but not in the token's org,
+ * left out for permission, and watched with no members loaded (agents in those queues do not show).
+ */
+export function notPulled(q: QueueLoad | null): NotPulled[] {
+  if (!q) return [];
+  return [
+    { why: "Not in this org", names: q.missing.notInOrg },
+    { why: "No permission", names: q.missing.noPermission },
+    { why: "Members not loaded", names: q.missing.noMembers ?? [] },
+  ].filter(g => g.names.length > 0);
+}
+
+/** The names, one a line under a heading per reason, for pasting into a chat or a ticket. */
+export const notPulledText = (org: string, groups: NotPulled[]): string =>
+  [`${org}: queues not pulled`, ...groups.flatMap(g => ["", `${g.why} (${g.names.length})`, ...g.names])].join("\n");
+
 export interface RegionQueues { region: string; orgs: number; reported: number; mapped: number; watched: number; notInOrg: number; forbidden: number; withMembers: number }
 
 /** Queue counts added up per region, in the order the regions first appear. Orgs not loaded yet count in `orgs` only. */
