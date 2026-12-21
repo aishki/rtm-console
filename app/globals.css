@@ -81,6 +81,9 @@
 
   /* elevation.css: shadows only on floating layers */
   --ring-card: inset 0 0 0 1px var(--border-card);
+  /* The card ring's top and sides only, for an open fold panel's head: its hover tint would hide the ring. Kept here, next
+     to --ring-card, so it comes out the same colour as the ring in both themes. */
+  --ring-card-head: inset 0 1px 0 0 var(--border-card), inset 1px 0 0 0 var(--border-card), inset -1px 0 0 0 var(--border-card);
   --ring-button: inset 0 0 0 1px var(--action-primary);
   --shadow-toast: inset 0 0 0 1px var(--border-card), 0 12px 32px rgba(35, 30, 51, 0.16);
   --shadow-nudge: inset 0 0 0 1px var(--border-card), 0 16px 40px rgba(35, 30, 51, 0.22);
