@@ -130,7 +130,7 @@ FROM shift;
 bash tools/db/rtm_retention.sh 2>&1 | tee -a ~/rtm_backups/retention.log
 ```
 
-Expect, in order: the backup line with its size, two rows of `..._deleted` counts, `0 | 0` old call-outs and incidents kept with the oldest day 7 days back, "regions 2, orgs 3, routes 5, rules 14", and `done`. The first run is the largest: on 9 December 2026 it deleted 293,590 call-outs, 155,836 incidents and 46 days in about 30 seconds.
+Expect, in order: the backup line with its size, two rows of `..._deleted` counts, `0 | 0` old call-outs and incidents kept with the oldest day 7 days back, "regions 2, orgs 5, routes 5, rules 14", and `done`. The first run is the largest: on 9 December 2026 it deleted 293,590 call-outs, 155,836 incidents and 46 days in about 30 seconds.
 
 7. **Optional: restart incident numbers** with §3.6, then schedule the job (§3.3). On 9 December 2026 the reset ran straight after the first retention run, with the app stopped for it: every incident deleted, the counter emptied, and the next incident is INC-2026-0001.
 
@@ -219,7 +219,7 @@ The database has 25 app tables plus Kysely's two migration tables. This table sa
 | status_mapping | Genesys status to console state | Migrations | Kept | 3 |
 | notification_route_step | Who each strike reaches, per route | Migrations | Kept | 3 |
 | notification_route | The 5 alert routes | Migrations | Kept | 3 |
-| genesys_org | The 3 Genesys orgs, `on_screen` flag | Migrations | Kept | 3 |
+| genesys_org | The 5 Genesys orgs, `on_screen` flag | Migrations | Kept | 5 |
 | genesys_region | Genesys regions | Migrations | Kept | 3 |
 | kysely_migration, kysely_migration_lock | Which migrations have run | `db:migrate` | Kept | 3 |
 
@@ -295,7 +295,7 @@ npm run db:migrate
 npm run db:status   # all migrations must show as applied
 ```
 
-Check the last block of output: regions 2, orgs 3, routes 5, rules 14.
+Check the last block of output: regions 2, orgs 5, routes 5, rules 14.
 
 6. **Levels 2 and 3: decide about the old queue map file.** On start, the app copies `.rtm/queue-map.json` into the database if `queue_lob_map` is empty. To keep the map empty until the next upload, move the file aside:
 
@@ -418,7 +418,7 @@ SELECT
   (SELECT count(*) FROM queue_lob_map)       AS queue_map,   -- 0 after Level 2/3 until the upload
   (SELECT count(*) FROM rules_master)        AS rules,       -- 14
   (SELECT count(*) FROM notification_route)  AS routes,      -- 5
-  (SELECT count(*) FROM genesys_org)         AS orgs;        -- 3
+  (SELECT count(*) FROM genesys_org)         AS orgs;        -- 5
 ```
 
 After Level 3, also check that `rtm_app` still has its rights:

@@ -15,6 +15,14 @@ describe("an org's queues", () => {
     expect(queueNamesFor(rows, "specialty")).toEqual(["ANY_1"]);
   });
 
+  it("include Ingenio's and Caremore's, however the sheet spells them", () => {
+    const row = (queue: string, org: string) => ({ tower: "T", subTower: "S", lob: "L", queue, org });
+    const west = [row("I_1", "Anthem-Ingenio"), row("I_2", "anthem ingenio"), row("C_1", "CareMore")];
+    expect(queueNamesFor(west, "ingenio")).toEqual(["I_1", "I_2"]);
+    expect(queueNamesFor(west, "caremore")).toEqual(["C_1"]);
+    expect(otherOrgQueues(west)).toEqual([]);
+  });
+
   it("finds rows for orgs the console does not watch, grouped by org, biggest first", () => {
     const row = (queue: string, org?: string) => ({ tower: "T", subTower: "S", lob: "L", queue, org });
     expect(otherOrgQueues([
@@ -37,7 +45,7 @@ describe("the orgs whose queues an upload changes", () => {
   const row = (queue: string, org?: string, lob = "L") => ({ tower: "T", subTower: "S", lob, queue, org });
 
   it("are the ones a queue leaves when its blank Org is filled in", () => {
-    expect(orgsWithChangedQueues([row("Q1"), row("G1", "Anthem GBD")], [row("Q1", "Anthem Commercial"), row("G1", "Anthem GBD")])).toEqual(["gbd", "specialty"]);
+    expect(orgsWithChangedQueues([row("Q1"), row("G1", "Anthem GBD")], [row("Q1", "Anthem Commercial"), row("G1", "Anthem GBD")])).toEqual(["gbd", "specialty", "ingenio", "caremore"]);
   });
   it("are both orgs when a queue moves between them", () => {
     expect(orgsWithChangedQueues([row("Q1", "Anthem Commercial")], [row("Q1", "Anthem GBD")])).toEqual(["commercial", "gbd"]);

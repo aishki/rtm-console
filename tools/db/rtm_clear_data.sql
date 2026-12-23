@@ -123,7 +123,7 @@ UNION ALL SELECT 'queue_lob_map',       count(*) FROM queue_lob_map
 UNION ALL SELECT 'rule_override',       count(*) FROM rule_override;
 
 \echo
-\echo '== Reference data still there (expect regions 2, orgs 3, routes 5, rules 14) =='
+\echo '== Reference data still there (expect regions 2, orgs 5, routes 5, rules 14) =='
 SELECT (SELECT count(*) FROM genesys_region)     AS regions,
        (SELECT count(*) FROM genesys_org)        AS orgs,
        (SELECT count(*) FROM notification_route) AS routes,

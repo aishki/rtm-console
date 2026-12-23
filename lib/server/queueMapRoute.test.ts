@@ -22,7 +22,7 @@ describe("POST /api/admin/queue-map", () => {
   it("reconnects the orgs a queue leaves when only its Org is corrected", async () => {
     m.map = [saved("Q1")];
     const r = await upload(["Q1", "Anthem Commercial"]);
-    expect(m.restart.mock.calls).toEqual([["gbd"], ["specialty"]]);
+    expect(m.restart.mock.calls).toEqual([["gbd"], ["specialty"], ["ingenio"], ["caremore"]]);
     expect(r.noOrg).toEqual([]);
   });
   it("leaves every feed alone when no org's queues change", async () => {

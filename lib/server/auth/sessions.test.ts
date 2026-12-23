@@ -98,7 +98,7 @@ describe("resolveSession", () => {
   const lists = { admins: new Set(["AG99999"]), seniors: new Set<string>(), mgrs: new Set<string>(), tls: new Set<string>(), agents: new Set([ID]), devs: new Set<string>() };
   const withDevs = (...devs: string[]) => ({ ...lists, devs: new Set(devs) });
   const ann = [{ org: "commercial" as const, role: "agent" as const, who: "u-ann" }];
-  const allOrgs = (role: "admin" | "senior") => (["commercial", "gbd", "specialty"] as const).map(org => ({ org, role, who: null }));
+  const allOrgs = (role: "admin" | "senior") => (["commercial", "gbd", "specialty", "ingenio", "caremore"] as const).map(org => ({ org, role, who: null }));
   const sessionsWith = (setSessionFloor: () => Promise<void> = async () => {}, deleted: string[] = []) => ({
     sessionChecked: vi.fn(async () => {}),
     deleteSession: vi.fn(async () => deleted),
@@ -225,7 +225,7 @@ describe("resolveSession", () => {
     it("ends access for someone taken out of every group: their next request has no access", async () => {
       expect(await resolveSession(row(), deps({ floors, lists: { ...lists, agents: new Set<string>() } }), t0)).toEqual({ denied: "no-access" });
     });
-    it("a listed admin with no floors opens on commercial, on all three orgs", async () => {
+    it("a listed admin with no floors opens on commercial, on every org", async () => {
       const r = await resolveSession(row({ domainId: "AG99999" }), deps({ floors: [] }), t0);
       expect(r).toMatchObject({ floor: "commercial", orgs: allOrgs("admin") });
     });

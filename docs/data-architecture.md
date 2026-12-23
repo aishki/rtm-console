@@ -29,7 +29,7 @@ How data enters the console, what the console does with it, where it should be s
 
 ## 1. Summary
 
-RTM Console watches what agents are doing, checks it against rules, and escalates repeat breaches. It now runs on **live Genesys Cloud data for one org at a time** (Anthem Commercial, Anthem GBD or Anthem Specialty), or on the simulator or an imported day. It still **stores nothing**: everything is held in memory and lost when the server restarts.
+RTM Console watches what agents are doing, checks it against rules, and escalates repeat breaches. It now runs on **live Genesys Cloud data for one org at a time** (Anthem Commercial, Anthem GBD, Anthem Specialty, Anthem Ingenio or Caremore), or on the simulator or an imported day. It still **stores nothing**: everything is held in memory and lost when the server restarts.
 
 Three things were missing to go live. One is built; this document is the brief for the other two.
 
@@ -169,6 +169,8 @@ flowchart TD
     R1["US East · us-east-1<br/>api.mypurecloud.com"] --> O1["Anthem Commercial<br/><b>counted below</b>"]
     R2["US West · us-west-2<br/>api.usw2.pure.cloud"] --> O2["Anthem GBD"]
     R2 --> O3["Anthem Specialty"]
+    R2 --> O4["Anthem Ingenio"]
+    R2 --> O5["Caremore"]
     O1 --> V["Saved view CSBDProviderData<br/>90 of 1,378 readable queues<br/>1,629 active agents"]
     V --> D1["Division CSBD_PROV_PRD<br/>82 queues"]
     V --> D2["Division CSBD_PROV_CONCENTRIX_PRD<br/>8 queues"]
@@ -684,7 +686,7 @@ The engine lives in the memory of a single server process. That is fine for one 
 | 8 | **Keep raw events?** | Yes (enables replay, audits and call counts after a restart; most storage) or no | BITS, data governance | Storage sizing | **Decided: yes, the current day only**, emptied at midnight Eastern |
 | 9 | **Retention** | How long call-outs, incidents and raw events are kept | Data governance | Storage sizing, archiving | **Raw events: one day.** Call-outs and incidents are kept; `notification_log` is split by month |
 | 10 | **Sign-in** | SSO provider, and how a signed-in person is matched to a role and a span | IT, BITS | Going live at all | Open |
-| 11 | **Orgs per region** | The org list for US East and US West, each with its watched view | Adrian | Multi-org feeds, `genesys_org` | **Decided:** Anthem Commercial (US East), Anthem GBD and Anthem Specialty (US West), in `lib/orgs.ts` (#35) |
+| 11 | **Orgs per region** | The org list for US East and US West, each with its watched view | Adrian | Multi-org feeds, `genesys_org` | **Decided:** Anthem Commercial (US East), Anthem GBD, Anthem Specialty, Anthem Ingenio and Caremore (US West), in `lib/orgs.ts` (#35; the last two added December 2026) |
 | 12 | **One person per org** | Confirm a person belongs to one org, or key agents by org and user ID | Adrian | `person` key | Assumed |
 | 13 | **Time zone for "today"** | Server time (Manila) or US Eastern | Operations | Queue numbers, shift dates | **Decided: Eastern**, built 8 Oct 2026 |
 | 14 | **Teams or queues** | Keep queues as teams, or map queues to teams once an org source exists | WFM, Operations | `team` and `queue` tables | Open |

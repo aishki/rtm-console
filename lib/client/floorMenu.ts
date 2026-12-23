@@ -21,7 +21,7 @@ export function loadingText(floor: FloorChoice | null): string {
 }
 
 /**
- * What the switcher lists: the person's orgs in ORGS order (Admins and Senior Leaders: all three), each marked
+ * What the switcher lists: the person's orgs in ORGS order (Admins and Senior Leaders: all of them), each marked
  * "Not connected" when it has no Genesys token, then, when `canPrivateFloors`, the simulator and the demo floor.
  * One entry or none: there is nothing to switch to, and the switcher hides.
  */

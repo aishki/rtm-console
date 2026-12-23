@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { chosenMessage, floorEntries, floorLabel, loadingText } from "./floorMenu";
 
-const all = (role: "admin" | "senior") => (["commercial", "gbd", "specialty"] as const).map(org => ({ org, role, connected: org !== "specialty" }));
+const all = (role: "admin" | "senior") => (["commercial", "gbd", "specialty", "ingenio", "caremore"] as const).map(org => ({ org, role, connected: org !== "specialty" }));
 
 describe("floorEntries", () => {
   it("lists a person's orgs by name and region with their role on each", () => {
@@ -13,13 +13,13 @@ describe("floorEntries", () => {
 
   it("marks an org without a token Not connected, and gives developers the simulator and demo floor", () => {
     const admin = floorEntries(all("admin"), true);
-    expect(admin.map(e => e.label)).toEqual(["Anthem Commercial · US East", "Anthem GBD · US West", "Anthem Specialty · US West", "Simulator", "Demo floor"]);
+    expect(admin.map(e => e.label)).toEqual(["Anthem Commercial · US East", "Anthem GBD · US West", "Anthem Specialty · US West", "Anthem Ingenio · US West", "Caremore · US West", "Simulator", "Demo floor"]);
     expect(admin.find(e => e.id === "specialty")).toMatchObject({ notConnected: true });
     expect(admin.find(e => e.id === "sim")).toMatchObject({ role: null, notConnected: false });
   });
 
   it("gives a Senior Leader every org but no private floors", () => {
-    expect(floorEntries(all("senior"), false).map(e => e.id)).toEqual(["commercial", "gbd", "specialty"]);
+    expect(floorEntries(all("senior"), false).map(e => e.id)).toEqual(["commercial", "gbd", "specialty", "ingenio", "caremore"]);
   });
 
   it("keeps ORGS order whatever order the orgs arrive in", () => {

@@ -58,7 +58,7 @@ describe.skipIf(!url)("PostgreSQL: migrations and the store", () => {
   it("migrates an empty database, and a second run does nothing", async () => {
     const first = await migrator().migrateToLatest();
     expect(first.error).toBeUndefined();
-    expect(first.results?.map(r => r.status)).toEqual(Array(10).fill("Success"));
+    expect(first.results?.map(r => r.status)).toEqual(Array(12).fill("Success"));
     const second = await migrator().migrateToLatest();
     expect(second.error).toBeUndefined();
     expect(second.results).toEqual([]);
@@ -67,7 +67,7 @@ describe.skipIf(!url)("PostgreSQL: migrations and the store", () => {
   it("writes the reference data", async () => {
     const count = async (t: keyof DB) => Number((await db.selectFrom(t).select(sql<string>`count(*)`.as("n")).executeTakeFirstOrThrow()).n);
     expect(await count("genesys_region")).toBe(2);
-    expect(await count("genesys_org")).toBe(3);
+    expect(await count("genesys_org")).toBe(5);
     expect(await count("notification_route")).toBe(5);
     expect(await count("notification_route_step")).toBe(10);
     expect(await count("rules_master")).toBe(14);

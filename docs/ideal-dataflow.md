@@ -53,7 +53,7 @@ Seven groups. **Built** means it exists in the Phase 0 migration today; its colu
 | Table | Holds | Key points |
 | --- | --- | --- |
 | `genesys_region` **Built** | US East, US West: API and login hosts | |
-| `genesys_org` **Built** | Anthem Commercial, GBD, Specialty | `org_id` is the console's own key (`commercial`, `gbd`, `specialty`, as in `lib/orgs.ts`); `genesys_org_id` is Genesys's ID, unique, filled once known. |
+| `genesys_org` **Built** | Anthem Commercial, GBD, Specialty, Ingenio, Caremore | `org_id` is the console's own key (`commercial`, `gbd`, `specialty`, `ingenio`, `caremore`, as in `lib/orgs.ts`); `genesys_org_id` is Genesys's ID, unique, filled once known. |
 | `queue` | Each Genesys queue seen | `queue_id` is the Genesys queue ID. `name_key` (`upper(trim(name))`, the same as `queueKey()`) joins it to the mapping. `watched` marks the queues the feed follows. `team_id`: today each queue is also a team. |
 | `queue_member` | Who is on which queue | An agent on 16 queues is 16 rows. |
 | `queue_lob_map` **New** | The uploaded WFM **Queue-to-LOB mapping** | One row per queue: `tower`, `sub_tower`, `lob`, the queue name as written, optional `region` and `org`. See below. |
