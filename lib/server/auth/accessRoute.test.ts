@@ -195,13 +195,14 @@ describe("the access view", () => {
     expect(view).toEqual({ admins: [{ domainId: FALLBACK, name: "Fay Back", source: "settings" }], seniors: [], mgrs: [], tls: [], agents: [], history: [], managedIn: "settings" });
   });
 
-  it("history is at most 100 rows with names, and each Domain ID is looked up once", async () => {
+  it("history is at most 100 rows with names, and all the names come from one read", async () => {
     const log = Array.from({ length: 150 }, (_, i) => ({
       action: "grant" as const, role: "rtmseniors", targetDomainId: i % 2 ? "AG33333" : "AG66666", approvedBy: "AG11111", approvedAt: new Date(2026, 0, 1, 0, i),
     }));
     const cgs = fakeCgsOne({ log });
     const auth = people();
-    const lookups = vi.spyOn(auth, "associate");
+    const reads = vi.spyOn(auth, "roster");
+    const single = vi.spyOn(auth, "associate");
     const view = await accessView({ cgs, cgsAuth: auth });
     expect(view.history).toHaveLength(100);
     expect(view.history[0]).toEqual({
@@ -209,10 +210,13 @@ describe("the access view", () => {
       approvedBy: "AG11111", approvedByName: "Ada One", approvedAt: new Date(2026, 0, 1, 0, 149).toISOString(),
     });
     expect(view.history[1].targetName).toBeNull();
-    expect(lookups.mock.calls.map(c => c[0]).sort()).toEqual([FALLBACK, "AG11111", "AG33333", "AG66666"]);
+    expect(reads).toHaveBeenCalledTimes(1);
+    expect([...reads.mock.calls[0][0]].sort()).toEqual([FALLBACK, "AG11111", "AG33333", "AG66666"]);
+    expect(single).not.toHaveBeenCalled();
   });
 
   it("names are null when CGSAuth is unset or a lookup fails", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
     const cgs = fakeCgsOne({ admins: ["AG11111"] });
     await refreshAccess(cgs);
     expect((await accessView({ cgs, cgsAuth: null })).admins[0].name).toBeNull();
@@ -235,22 +239,16 @@ describe("the access view", () => {
     expect((await accessView({ cgs, cgsAuth: people() })).historyUnavailable).toBeUndefined();
   });
 
-  it("looks up at most 10 names at a time", async () => {
-    const ids = Array.from({ length: 30 }, (_, i) => `AG${String(70000 + i)}`);
-    const cgs = fakeCgsOne({ seniors: ids });
+  it("names people on leave, but not terminated or disabled associates", async () => {
+    const cgs = fakeCgsOne({ seniors: ["AG70001", "AG70002", "AG70003"] });
     await refreshAccess(cgs);
-    const auth = people();
-    let inFlight = 0;
-    let most = 0;
-    vi.spyOn(auth, "associate").mockImplementation(async () => {
-      most = Math.max(most, ++inFlight);
-      await new Promise(r => setTimeout(r, 2));
-      inFlight--;
-      return null;
-    });
+    const auth = fakeCgsAuth({ associates: [
+      { domainId: "AG70001", firstName: "Lea", lastName: "Leave", status: "On Leave" },
+      { domainId: "AG70002", firstName: "Ted", lastName: "Gone", status: "Terminated", active: false },
+      { domainId: "AG70003", firstName: "Dee", lastName: "Off", disabled: true },
+    ] });
     const view = await accessView({ cgs, cgsAuth: auth });
-    expect(view.seniors).toHaveLength(30);
-    expect(most).toBe(10);
+    expect(view.seniors.map(p => p.name)).toEqual(["Lea Leave", null, null]);
   });
 });
 
@@ -311,18 +309,6 @@ describe("a stale read", () => {
     release();
     expect(await slow).toBe(false);
     expect([...accessCopy().admins]).toEqual(["AG11111"]);
-  });
-
-  it("stops asking CGSAuth for names after the first failure that is not 'not found'", async () => {
-    setFallback();
-    const cgs = fakeCgsOne({ admins: ["AG11111", "AG22222", "AG33333"] });
-    await refreshAccess(cgs);
-    vi.spyOn(console, "error").mockImplementation(() => {});
-    const auth = people();
-    const lookup = vi.spyOn(auth, "associate").mockRejectedValue(new Error("down"));
-    const view = await accessView({ cgs, cgsAuth: auth });
-    expect(lookup.mock.calls.length).toBeLessThanOrEqual(10);
-    expect(view.admins.every(a => a.name === null)).toBe(true);
   });
 });
 

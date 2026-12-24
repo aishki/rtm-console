@@ -113,8 +113,6 @@ export const CHANGE_UNREACHABLE_TEXT = "CGS One cannot be reached right now. Not
 export const VIEW_UNREACHABLE_TEXT = "CGS One cannot be reached right now. Try again shortly.";
 
 export const HISTORY_ROWS = 100;
-/** At most this many CGSAuth name lookups at once. */
-export const NAME_LOOKUPS = 10;
 
 /** `floors`: the connected orgs' floors, which give Managers, Team Leads and agents their Towers, LOBs and queues (none when left out). */
 export interface AccessDeps { cgs: CgsOne | null; cgsAuth: CgsAuth | null; floors?: { floor: Pick<Floor, "agents" | "people" | "members"> | null }[] }
@@ -156,26 +154,23 @@ export const isAccessRole = (x: unknown): x is AccessRole => typeof x === "strin
 
 const errorText = (e: unknown) => (e instanceof Error ? `${e.name}: ${e.message}` : "unknown error");
 
-/** Names for Domain IDs from CGSAuth: each unique ID looked up once, at most 10 at a time; null when not an active associate or the lookup fails. */
+/**
+ * Names for Domain IDs from CGSAuth, in one read however many people there are (a read each made the screen slower with every
+ * person added). null when terminated, disabled or unknown; all null when the read fails, so everyone shows by Domain ID.
+ */
 async function namesFor(ids: Iterable<string>, auth: CgsAuth | null): Promise<Map<string, string | null>> {
   const unique = [...new Set(ids)];
   const names = new Map<string, string | null>(unique.map(id => [id, null]));
   if (!auth) return names;
-  let next = 0;
-  let broken = false;
-  const worker = async () => {
-    while (!broken && next < unique.length) {
-      const id = unique[next++];
-      try {
-        const a = await auth.associate(id);
-        if (a) names.set(id, `${a.firstName} ${a.lastName}`.trim() || null);
-      } catch {
-        // CGSAuth is failing, not just missing this person: stop asking; the rest show by Domain ID.
-        broken = true;
-      }
+  try {
+    const roster = await auth.roster(unique);
+    for (const id of unique) {
+      const p = roster.get(normalizeDomainId(id) ?? "");
+      if (p && (p.standing === "active" || p.standing === "leave")) names.set(id, `${p.firstName} ${p.lastName}`.trim() || null);
     }
-  };
-  await Promise.all(Array.from({ length: Math.min(NAME_LOOKUPS, unique.length) }, worker));
+  } catch (e) {
+    console.error(`Reading names for the Access screen from CGSAuth failed: ${errorText(e)}`);
+  }
   return names;
 }
 
